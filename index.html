@@ -516,7 +516,7 @@ textarea{resize:vertical;min-height:52px;line-height:1.5}
 /* VERSIÓN VISIBLE — tiene que cuadrar con `CACHE_V` en sw.js (lo vigila test/version.js).
    Sin esto, la única forma de saber si el iPad ya cogió el código nuevo era adivinar: recargaba
    dos veces y se quedaba con la duda de si habia agarrado. Ahora Ajustes se lo dice de frente. */
-var APP_V='v53';
+var APP_V='v54';
 var MESES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 var DB={ordenes:[],clientes:[],garage:[],gastos:[],suplidores:[],ordenesS:[],inventario:[],serviceParts:{},citas:[],svcsCustom:[],catsCustom:[],tecnicos:[],tecCounter:0,jobsCustom:[],promos:[],roCounter:0,settings:{laborRate:103,shopName:'',shopPhone:'',shopAddress:''}};
 /* (24-nov) Marca del taller: un taller nuevo arranca SIN nombre (antes heredaba 'Pit Stop'). Todo texto
@@ -4066,6 +4066,39 @@ function exportPDF(){
   doc.setDrawColor(33,150,243);doc.line(14,y,196,y);y+=6;
   doc.setFont(undefined,'normal');doc.setFontSize(8);
   doc.text('Al firmar, el cliente autoriza los trabajos realizados y acepta los términos y condiciones.',14,y);y+=6;
+  // (28-nov) La aprobación que el cliente dio por el link (o que el taller registró) va en el papel.
+  // Antes el recibo decía "Sin firma digital capturada" aunque el cliente hubiera aprobado.
+  // Revisado con Codex: no se imprime si es inválida, si hubo un rechazo después, y avisa si la
+  // orden cambió después de aprobar; parcial dice qué se aprobó; manual dice que la anotó el taller.
+  var _ap=RO.aprob,_apOk=false,_apL=[];
+  if(_ap&&_ap.ts&&!isNaN(new Date(_ap.ts).getTime())&&!(RO.aprobRech&&RO.aprobRech.ts&&new Date(RO.aprobRech.ts)>new Date(_ap.ts))){
+    var _apT=new Date(_ap.ts).toLocaleString('es-PR',{timeZone:'America/Puerto_Rico'});
+    var _n=function(v){v=Number(v);return isFinite(v)?'$'+v.toFixed(2):null;};
+    if(_ap.remota){
+      _apL.push('APROBADO POR EL CLIENTE DESDE EL LINK DE LA ORDEN'+(_ap.parcial?' (APROBACION PARCIAL)':''));
+      _apL.push('Nombre que escribio el cliente: '+(_ap.nombre||'(sin nombre)')+'  ·  '+_apT+' (hora de Puerto Rico, registrada por el servidor)'+(_ap.ip?'  ·  IP '+_ap.ip:''));
+      if(_ap.parcial){
+        var _si=(_ap.items||[]).filter(function(it){return (_ap.decisiones||{})[it.id]==='si';}).map(function(it){return it.nombre;});
+        if(_si.length)_apL.push('Trabajos aprobados: '+_si.join(', '));
+        if(_n(_ap.aprobadoSinIvu))_apL.push('Monto aprobado: '+_n(_ap.aprobadoSinIvu)+' antes de IVU');
+      }else if(_n(_ap.total)){
+        _apL.push('Monto aprobado: '+_n(_ap.total)+(_n(_ap.aprobadoSinIvu)?' ('+_n(_ap.aprobadoSinIvu)+' antes de IVU)':''));
+      }
+    }else{
+      _apL.push('APROBACION DEL CLIENTE REGISTRADA POR EL TALLER');
+      _apL.push('Via: '+(_ap.canal||'-')+'  ·  '+_apT+(_n(_ap.total)?'  ·  Monto: '+_n(_ap.total):''));
+    }
+    if(typeof aprobDesfasada==='function'&&aprobDesfasada(RO))_apL.push('OJO: la orden cambio despues de esta aprobacion.');
+    _apOk=true;
+  }
+  if(_apOk){
+    var _apW=[];_apL.forEach(function(l,k){doc.splitTextToSize(l,174).forEach(function(w){_apW.push([w,k===0]);});});
+    var _apH=_apW.length*4.5+3;
+    if(y+_apH+45>287){doc.addPage();y=14;}   // el bloque + la firma que viene debajo caben en la misma hoja
+    doc.setFillColor(226,244,232);doc.rect(14,y-3,182,_apH,'F');
+    _apW.forEach(function(w,k){doc.setTextColor(20,110,60);doc.setFont(undefined,w[1]?'bold':'normal');doc.text(w[0],18,y+1+k*4.5);});
+    doc.setTextColor(0,0,0);doc.setFont(undefined,'normal');y+=_apH+3;
+  }
 
   // Embed stored signature ink (survives after the wizard closes) with real signing timestamps
   [['sig1','sig-1','Autorización de inspección'],['sig2','sig-2','Autorización de trabajos']].forEach(function(sg){
@@ -4076,7 +4109,7 @@ function exportPDF(){
     if(data){
       try{doc.addImage(data,'PNG',14,y,90,30);doc.rect(14,y,90,30);}catch(e){doc.line(14,y+15,104,y+15);}
     }else{
-      doc.setTextColor(150,150,150);doc.text('(Sin firma digital capturada)',14,y+15);
+      doc.setTextColor(150,150,150);doc.text(_apOk?'(Autorizado arriba, sin firma a mano)':'(Sin firma digital capturada)',14,y+15);
       doc.line(14,y+20,104,y+20);doc.setTextColor(0,0,0);
     }
     doc.setTextColor(0,0,0);
