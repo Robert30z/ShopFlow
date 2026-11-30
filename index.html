@@ -7454,7 +7454,9 @@ function renderCustomerStatus(){
     desglose+='<div style="margin-top:10px;padding-top:8px;border-top:1px solid #eee">';
     desglose+=fila('Subtotal',M(d.sub));
     if(d.desc>0)desglose+=fila('Descuento','— '+M(d.desc),'#1FA463');
-    if(d.aj&&Math.abs(d.aj)>=0.005)desglose+=fila('Ajuste acordado',(d.aj<0?'— ':'+ ')+M(Math.abs(d.aj)),'#2196F3');
+    // (30-nov, Codex) total redondo = subtotal: el ajuste ES el IVU. No aplica con cortesia/garantia ni sin IVU.
+    var _redondo=!d.cort&&!d.gar&&d.ivu>0.005&&d.aj<0&&Math.abs(d.aj+d.ivu)<0.011;
+    if(d.aj&&Math.abs(d.aj)>=0.005)desglose+=fila(_redondo?'Precio redondo acordado (IVU incluido)':'Ajuste acordado',(d.aj<0?'— ':'+ ')+M(Math.abs(d.aj)),'#2196F3');
     if(d.cort)desglose+=fila('🤝 Cortesía del taller','— '+M(d.sub),'#2196F3');
     if(d.gar)desglose+=fila('🛡 Garantía — sin costo'+(d.garRO?' (orden '+E(d.garRO)+')':''),'— '+M(d.sub),'#2E7D32');
     desglose+=fila('IVU (11.5%)',M(d.ivu||0));
@@ -7478,7 +7480,7 @@ function renderCustomerStatus(){
             +'<input type="checkbox" data-apr="'+E(it.id)+'"'+(it.tipo==='servicio'?' checked':'')+' style="-webkit-appearance:checkbox;appearance:auto;width:22px;height:22px;flex-shrink:0;accent-color:#1FA463;margin:0">'
             +'<span style="flex:1">'+E(it.nombre)+(it.tipo==='recomendado'?'<br><span style="font-size:11px;color:#B82A20;font-weight:700">Recomendado (opcional)</span>':'')+'</span>'
             +'<b>'+M(it.precio)+'</b></label>';
-        }).join('')+'<div style="font-size:11px;color:#888;margin-top:6px">Precios antes de IVU.</div></div>'
+        }).join('')+'<div style="font-size:11px;color:#888;margin-top:6px">'+((!d.cort&&!d.gar&&d.ivu>0.005&&d.aj<0&&Math.abs(d.aj+d.ivu)<0.011)?'Precios por trabajo antes de IVU. El total acordado ya incluye el IVU.':'Precios antes de IVU.')+'</div></div>'
       +'<input id="apr-nom" value="'+E(d.c)+'" placeholder="Tu nombre completo" autocomplete="name" style="width:100%;box-sizing:border-box;padding:12px;border:1px solid #ddd;border-radius:10px;font-size:16px;margin-bottom:10px">'
       +'<button id="apr-btn" onclick="aprobDesdeLink(\'aprobado\')" style="display:block;width:100%;background:#1FA463;color:#fff;font-weight:800;text-transform:uppercase;letter-spacing:.5px;padding:15px;border:0;border-radius:12px;font-size:15px">✓ Apruebo lo marcado</button>'
       +'<button id="apr-no" onclick="aprobDesdeLink(\'rechazado\')" style="display:block;width:100%;background:none;color:#B82A20;font-weight:700;padding:11px;border:0;font-size:13px;margin-top:4px">No apruebo nada por ahora</button>'
