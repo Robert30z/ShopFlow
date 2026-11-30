@@ -516,7 +516,7 @@ textarea{resize:vertical;min-height:52px;line-height:1.5}
 /* VERSIÓN VISIBLE — tiene que cuadrar con `CACHE_V` en sw.js (lo vigila test/version.js).
    Sin esto, la única forma de saber si el iPad ya cogió el código nuevo era adivinar: recargaba
    dos veces y se quedaba con la duda de si habia agarrado. Ahora Ajustes se lo dice de frente. */
-var APP_V='v56';
+var APP_V='v57';
 var MESES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 var DB={ordenes:[],clientes:[],garage:[],gastos:[],suplidores:[],ordenesS:[],inventario:[],serviceParts:{},citas:[],svcsCustom:[],catsCustom:[],tecnicos:[],tecCounter:0,jobsCustom:[],promos:[],roCounter:0,settings:{laborRate:103,shopName:'',shopPhone:'',shopAddress:''}};
 /* (24-nov) Marca del taller: un taller nuevo arranca SIN nombre (antes heredaba 'Pit Stop'). Todo texto
@@ -5456,7 +5456,18 @@ function aprobarEstimado(roId){
   openRODetail(roId);
 }
 // ¿El trabajo cambió después de que el cliente dijo que sí?
-function aprobDesfasada(o){return !!(o&&o.aprob&&o.aprob.fp&&o.aprob.fp!==fpFactura(o));}
+// (30-nov) Cobrar cambia o.pago (ATH -> Efectivo) y fpFactura lo incluye: el recibo decia "la orden cambio
+// despues de esta aprobacion" sin que cambiara nada de lo aprobado (RO-15, Andres). El metodo de pago NO es
+// parte de lo que el cliente aprueba: la huella se compara probando los metodos de pago conocidos.
+var APROB_PAGOS=['','ATH Móvil','ATH Movil','Efectivo','EFECTIVO','Cash','Tarjeta','Zelle','Cheque','Cortesía','Garantía'];
+function aprobDesfasada(o){
+  if(!(o&&o.aprob&&o.aprob.fp))return false;
+  if(o.aprob.fp===fpFactura(o))return false;
+  for(var i=0;i<APROB_PAGOS.length;i++){
+    if(fpFactura(Object.assign({},o,{pago:APROB_PAGOS[i]}))===o.aprob.fp)return false;
+  }
+  return true;
+}
 function registrarAbono(roId){
   var o=DB.ordenes.find(function(x){return x.id===roId;});if(!o)return;
   var bal=Math.max(0,(o.total||0)-(o.abonado||0));
