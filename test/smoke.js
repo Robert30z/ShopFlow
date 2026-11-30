@@ -159,7 +159,7 @@ function check(ok, name, detail) {
     const o = d.ordenes.find(x => x.cliente === 'Draft Cliente');
     return { termsV: o && o.terms && o.terms.v, termsFrozen: !!(o && o.terms && o.terms.text && o.terms.text.includes('NO TIENEN GARANTÍA ALGUNA')), fotos: o && o.fotos ? o.fotos.length : 0 };
   });
-  check(legal.termsV === 3 && legal.termsFrozen, 'Terms v3 snapshot frozen at signature (customer-parts exclusion)', JSON.stringify(legal));
+  check(legal.termsV === 4 && legal.termsFrozen, 'Terms v4 snapshot frozen at signature (customer-parts exclusion + 10% / piezas viejas)', JSON.stringify(legal));
   check(legal.fotos === 1, 'Photo persisted in saved draft', `fotos=${legal.fotos}`);
   // Detail shows signature evidence + Continuar
   await page.evaluate(`go('home')`);
