@@ -516,7 +516,7 @@ textarea{resize:vertical;min-height:52px;line-height:1.5}
 /* VERSIÓN VISIBLE — tiene que cuadrar con `CACHE_V` en sw.js (lo vigila test/version.js).
    Sin esto, la única forma de saber si el iPad ya cogió el código nuevo era adivinar: recargaba
    dos veces y se quedaba con la duda de si habia agarrado. Ahora Ajustes se lo dice de frente. */
-var APP_V='v57';
+var APP_V='v58';
 var MESES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 var DB={ordenes:[],clientes:[],garage:[],gastos:[],suplidores:[],ordenesS:[],inventario:[],serviceParts:{},citas:[],svcsCustom:[],catsCustom:[],tecnicos:[],tecCounter:0,jobsCustom:[],promos:[],roCounter:0,settings:{laborRate:103,shopName:'',shopPhone:'',shopAddress:''}};
 /* (24-nov) Marca del taller: un taller nuevo arranca SIN nombre (antes heredaba 'Pit Stop'). Todo texto
@@ -1939,7 +1939,7 @@ function aiFetch(msg,maxTokens){
 // sincroniza cuando hay sesión y señal. Sin sesión, todo funciona igual que antes.
 var SB_URL='https://pvsddtmgwmqcdcmuvhim.supabase.co';
 var SB_KEY='sb_publishable_RLIGlQ1gsNrh8tsB_ihWNA_8PazIEW2'; // clave pública (la protege RLS)
-var _sb=null,_sbChan=null,_sbChanA=null,_syncTimer=null,_syncBusy=false,_syncOn=false,_syncApplying=false,_lastPushRev=0,_lastPullAt=0,_lastSyncErr='';
+var _sb=null,_sbChan=null,_sbChanA=null,_sbChanT=null,_syncTimer=null,_syncBusy=false,_syncOn=false,_syncApplying=false,_lastPushRev=0,_lastPullAt=0,_lastSyncErr='';
 function deviceLabel(){var d=localStorage.getItem('sf_device');if(!d){d='disp-'+Math.random().toString(36).slice(2,6);try{localStorage.setItem('sf_device',d);}catch(e){}}return d;}
 function sbReady(){if(_sb)return _sb;if(typeof supabase==='undefined'||!supabase.createClient)return null;_sb=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,storageKey:'sf_auth'}});return _sb;}
 function saveLocalOnly(){try{localStorage.setItem('sf_v1',JSON.stringify(DB));}catch(e){}}
@@ -2096,6 +2096,7 @@ async function syncPull(){
   _lastPullAt=Date.now();_lastSyncErr='';schedulePhotoUpload();updSyncStatus('ok');
   // Las aprobaciones que el cliente dio desde el link viven en su propia tabla: se bajan aquí.
   try{aprobPull();}catch(e){}
+  try{tecPull().then(function(){return tecPublicar();}).catch(function(){});}catch(e){}
 }
 function scheduleSyncPush(){if(!_syncOn||_syncApplying||DB._demo)return;clearTimeout(_syncTimer);_syncTimer=setTimeout(syncPush,1500);}
 async function syncPush(){
@@ -2119,6 +2120,7 @@ async function syncPush(){
   if(!res.data||!res.data.length){await syncPull();} // no había fila → créala
   else _lastPushRev=rev;
   updSyncStatus('ok');
+  try{tecPublicar();}catch(e){}   // lo que cambió en una orden asignada le llega al técnico
 }
 function subscribeRealtime(){
   var c=sbReady();if(!c)return;var self=deviceLabel();
@@ -2133,6 +2135,16 @@ function subscribeRealtime(){
     /* Canal APARTE para las aprobaciones: si la tabla todavía no existe (falta correr el SQL),
        la suscripción falla — y en el mismo canal se llevaría por delante la sincronización del
        taller, que es lo que NO se puede romper. */
+    // Canal aparte para los reportes de los técnicos (misma razón: si falta el SQL no tumba nada)
+    if(TEC_PUERTA!==false){
+      try{
+        if(_sbChanT)c.removeChannel(_sbChanT);
+        _sbChanT=c.channel('tec-'+uid)
+          .on('postgres_changes',{event:'*',schema:'public',table:'tec_trabajos',filter:'owner=eq.'+uid},function(){
+            try{tecPull();}catch(e){}
+          }).subscribe();
+      }catch(e){}
+    }
     if(APROB_PUERTA===false)return;
     try{
       if(_sbChanA)c.removeChannel(_sbChanA);
@@ -2171,6 +2183,7 @@ async function shopLogout(){
   if(!confirm('¿Cerrar sesión de sincronización en este equipo?\n\nTus datos siguen guardados en este dispositivo, solo deja de sincronizar.'))return;
   if(_sbChan){c.removeChannel(_sbChan);_sbChan=null;}
   if(_sbChanA){try{c.removeChannel(_sbChanA);}catch(e){}_sbChanA=null;}
+  if(_sbChanT){try{c.removeChannel(_sbChanT);}catch(e){}_sbChanT=null;}
   _syncOn=false;await c.auth.signOut();updSyncStatus();
 }
 function syncBoot(){
@@ -4585,9 +4598,10 @@ function renderPL(){
       var tor=ords.filter(function(o){return o.tecnico===t.id;});
       var ting=tor.reduce(function(s,o){return s+(o.total||0);},0);
       var tsecs=0;ords.forEach(function(o){(o.relojLog||[]).forEach(function(r){if(r.tec===t.id)tsecs+=(r.secs||0);});});
-      var com=t.com?(ting/1.115)*t.com/100:0;
+      // misma cuenta que ve el técnico en su portal: % sobre (total sin IVU − piezas al costo) (10-dic)
+      var com=t.com?tor.reduce(function(s2,o){return s2+(tecParte(o)||0);},0):0;
       return '<div style="padding:7px 0;border-bottom:1px solid var(--gray-100)"><div style="display:flex;justify-content:space-between"><span style="font-size:12px;font-weight:700"><span style="font-family:monospace;color:var(--blue)">'+t.id+'</span> · '+t.nombre+'</span><span style="font-size:12px;font-weight:700;color:var(--green)">$'+ting.toFixed(0)+'</span></div><div style="font-size:10px;color:var(--gray-400)">'+tor.length+' '+(tor.length===1?'orden':'órdenes')+' · '+(tsecs/3600).toFixed(1)+' h de reloj'+(t.com?' · comisión ('+t.com+'%): <b style="color:var(--ink)">$'+com.toFixed(2)+'</b>':'')+'</div></div>';
-    }).join('')+'<div style="font-size:10px;color:var(--gray-400);margin-top:6px">Comisión calculada sobre el subtotal sin IVU de las órdenes asignadas.</div></div></div>';
+    }).join('')+'<div style="font-size:10px;color:var(--gray-400);margin-top:6px">Comisión = su % sobre el subtotal sin IVU menos el costo de las piezas (piezas al costo). Es la misma cuenta que el técnico ve en su portal.</div></div></div>';
   }
   var el=document.getElementById('f-pl');if(!el)return;
   el.innerHTML='<div style="padding:14px 16px"><button class="btn g full" onclick="reporteSemana()" style="margin-bottom:12px;justify-content:center"><i class="ti ti-calendar-stats"></i> Reporte de la semana</button><div style="text-align:center;font-size:12px;font-weight:700;color:var(--gray-400);margin-bottom:10px">'+MESES[m]+' '+a+'</div>'+
@@ -5274,6 +5288,7 @@ function openRODetail(roId){
       '<div style="flex:1;text-align:center;background:var(--gray-50);border-radius:5px;padding:6px"><div style="font-size:9px;color:var(--gray-400);font-weight:700">FACTURADAS</div><div style="font-weight:700;font-size:13px">'+horasFact.toFixed(2)+' h</div></div>'+
     '</div>':'')+
   '</div></div>';
+  html+=tecReporteHTML(o);
   // Inspection
   if(reds.length||ambers.length){
     html+='<div class="card"><div class="ch"><i class="ti ti-clipboard-check"></i> Inspección</div><div class="cb">';
@@ -7535,8 +7550,246 @@ function editTecnico(id){
 function delTecnico(id){
   var t=DB.tecnicos.find(function(x){return x.id===id;});if(!t)return;
   if(!confirm('¿Eliminar a '+t.id+' · '+t.nombre+'?\n\nSus órdenes viejas mantienen el registro.'))return;
-  DB.tecnicos=DB.tecnicos.filter(function(x){return x.id!==id;});
-  saveDB();renderTecnicos();
+  // Sin técnico no hay enlace vivo: se confirma con el servidor ANTES de borrarlo (Codex #3)
+  var seguir=function(){DB.tecnicos=DB.tecnicos.filter(function(x){return x.id!==id;});saveDB();renderTecnicos();try{tecPublicar(true);}catch(e){}};
+  if(!t.portalTok){seguir();return;}
+  tecRevocarTec(t.id).then(function(ok){
+    if(!ok){alert('No pude quitarle el acceso a '+t.nombre+' (¿sin señal?). No lo borré: intenta otra vez con señal.');return;}
+    seguir();
+  });
+}
+// ============ PORTAL DEL TÉCNICO (10-dic-2026) ============
+/* Cada técnico entra por tecnico.html#<token> en SU iPad. La nube (supabase/tecnicos.sql) solo le
+   enseña las órdenes ABIERTAS que tú le asignas: cliente, teléfono, carro, queja, trabajos y nota.
+   Nunca precios, ni otros clientes, ni borrar. Él manda fotos, hallazgos, recomendaciones, reloj
+   y estado; eso baja solo a la orden ("Reporte del técnico") y las fotos entran a la galería. */
+var TEC_PUERTA=null;
+try{var _tpv=localStorage.getItem('sf_tec_puerta');if(_tpv==='1')TEC_PUERTA=true;else if(_tpv==='0')TEC_PUERTA=false;}catch(e){}
+function tecPuerta(v){if(TEC_PUERTA===v)return;TEC_PUERTA=v;try{localStorage.setItem('sf_tec_puerta',v?'1':'0');}catch(e){}try{renderTecnicos();}catch(e){}}
+function tecFaltaSQL(err){
+  var m=String((err&&(err.message||err.hint||err.code))||err||'');
+  return /PGRST202|PGRST205|42P01|could not find|does not exist|schema cache|tec_accesos|tec_trabajos/i.test(m);
+}
+function tecURL(tok){return location.origin+location.pathname.replace(/[^\/]*$/,'')+'tecnico.html#'+tok;}
+function _tecEsc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+async function _tecSesion(){var c=sbReady();if(!c||DB._demo)return null;try{var s=(await c.auth.getSession()).data.session;return s?{c:c,uid:s.user.id}:null;}catch(e){return null;}}
+async function tecEnlace(tid){
+  var t=(DB.tecnicos||[]).find(function(x){return x.id===tid;});if(!t)return;
+  if(DB._demo){alert('En el modo demo no se dan enlaces.');return;}
+  var s=await _tecSesion();
+  if(!s){alert('Para dar el enlace, este equipo tiene que estar conectado a la nube del taller (Ajustes → Sincronización).');return;}
+  var tok=t.portalTok||_aprobToken();
+  // un solo acceso activo por técnico: se apaga cualquier otro antes (Codex #13)
+  var r0=await s.c.from('tec_accesos').update({activo:false}).eq('owner',s.uid).eq('tec_id',t.id).neq('token',tok);
+  var r=r0.error?r0:await s.c.from('tec_accesos').upsert({token:tok,owner:s.uid,tec_id:t.id,nombre:String(t.nombre||'').slice(0,60),activo:true},{onConflict:'token'});
+  if(r.error){
+    if(tecFaltaSQL(r.error)){tecPuerta(false);alert('⚠️ Falta un paso en la nube.\n\nToca "Copiar el SQL del portal", pégalo en Supabase → SQL Editor → Run, y vuelve a tocar 📲.');}
+    else alert('No se pudo crear el enlace: '+r.error.message);
+    return;
+  }
+  tecPuerta(true);
+  if(t.portalTok!==tok){t.portalTok=tok;t._editedAt=new Date().toISOString();
+    if(!saveDB()){await tecRevocarTec(t.id);delete t.portalTok;alert('No se pudo guardar en este equipo. No di el enlace; intenta otra vez.');return;}}
+  for(var w=0;w<40&&_tecPubBusy;w++)await new Promise(function(ok){setTimeout(ok,250);});   // si ya hay una subiendo, se espera
+  var pubOk=false;try{pubOk=await tecPublicar(true);}catch(e){}
+  if(!pubOk){alert('El acceso quedó creado, pero no pude mandarle sus órdenes a la nube (¿señal?). Toca 📲 otra vez en un momento; no le mandes el enlace todavía.');renderTecnicos();return;}
+  /* iOS bloquea compartir/abrir ventanas después de esperar a la red (se pierde el "toque").
+     Por eso el enlace se enseña listo y se manda con un SEGUNDO toque (Codex #24). */
+  _tecListo={tid:t.id,txt:'Saludos '+t.nombre+'! Este es tu acceso a ShopFlow Técnico de '+((DB.settings&&DB.settings.shopName)||'el taller')+'. Es solo tuyo, no lo compartas:\n'+tecURL(tok)+
+    '\n\nEn el iPad: ábrelo en Safari → botón Compartir → "Añadir a pantalla de inicio". Ahí te salen los carros que te asigne.'};
+  renderTecnicos();
+}
+var _tecListo=null;
+function tecCopiarEnlace(){
+  if(!_tecListo)return;var txt=_tecListo.txt;
+  try{navigator.clipboard.writeText(txt).then(function(){alert('Mensaje copiado ✓ Pégalo en el chat del técnico.');},function(){prompt('Copia esto:',txt);});}
+  catch(e){prompt('Copia esto:',txt);}
+}
+// Apaga TODOS los accesos de ese técnico. Devuelve true solo si el servidor lo confirmó.
+async function tecRevocarTec(tid){
+  var s=await _tecSesion();if(!s)return false;
+  var r=await s.c.from('tec_accesos').update({activo:false}).eq('owner',s.uid).eq('tec_id',tid);
+  if(r.error&&tecFaltaSQL(r.error))return true;   // el SQL nunca se corrió: no hay accesos que apagar
+  return !r.error;
+}
+async function tecQuitarEnlace(tid){
+  var t=(DB.tecnicos||[]).find(function(x){return x.id===tid;});if(!t||!t.portalTok)return;
+  if(!confirm('¿Quitarle el acceso a '+t.nombre+'?\n\nSu enlace deja de funcionar al momento. Si después quieres, le das uno nuevo con 📲.'))return;
+  var ok=await tecRevocarTec(t.id);
+  if(!ok){alert('No se pudo quitar ahora (¿sin señal?). Intenta otra vez.');return;}
+  delete t.portalTok;t._editedAt=new Date().toISOString();
+  if(_tecListo&&_tecListo.tid===tid)_tecListo=null;
+  saveDB();renderTecnicos();try{tecPublicar(true);}catch(e){}
+}
+async function tecCopiarSQL(){
+  var txt='';
+  try{var res=await fetch('supabase/tecnicos.sql',{cache:'no-store'});if(res.ok)txt=await res.text();}catch(e){}
+  if(!txt){alert('No se pudo leer el archivo (necesitas señal).\n\nEstá en el repo: supabase/tecnicos.sql');return;}
+  try{await navigator.clipboard.writeText(txt);alert('SQL copiado ✓\n\nAbre supabase.com → tu proyecto → SQL Editor → New query → pega → Run.\nDespués vuelve aquí y toca 📲 en el técnico.');}
+  catch(e){prompt('Copia esto y pégalo en Supabase → SQL Editor:',txt);}
+}
+// Lo que el técnico ve de una orden. NADA de dinero: ni precios, ni total, ni pagos.
+// (El servidor vuelve a filtrar con su propia lista de campos en tec_publicar.)
+function tecDatos(o){
+  var v=o.vehiculo||{};
+  var nm=function(a){return (Array.isArray(a)?a:[]).map(function(s){return String((s&&(s.n||s.nombre||s.desc))||(typeof s==='string'?s:'')).slice(0,140);}).filter(Boolean).slice(0,40);};
+  return {cliente:String(o.cliente||'').slice(0,80),tel:String(o.tel||'').slice(0,30),
+    vehiculo:{year:String(v.year||''),make:String(v.make||''),model:String(v.model||''),color:String(v.color||''),tag:String(v.tag||''),vin:String(v.vin||''),odoIn:String(v.odoIn||'')},
+    queja:String(o.queja||'').slice(0,1500),servicios:nm(o.servicios),recomendados:nm(o.denegados),
+    notas:String(o.techNotes||'').slice(0,1500),fecha:o.fecha||'',pago:tecParte(o),
+    taller:String((DB.settings&&DB.settings.shopName)||'').slice(0,60),tallerTel:String((DB.settings&&DB.settings.shopPhone)||'').slice(0,30)};
+}
+/* Lo que le toca al técnico en una orden: su % sobre (total sin IVU − costo de piezas).
+   Regla del taller (10-dic): 80/20 con los extras incluidos y las piezas al costo, así que las
+   piezas no entran en su parte. Es un ESTIMADO: el pago lo confirma el taller. */
+function tecParte(o){
+  var t=(DB.tecnicos||[]).find(function(x){return x.id===o.tecnico;});
+  if(!t||!Number(t.com))return null;
+  var tot=Number(o.total)||0;if(tot<=0)return null;
+  var base=o.sinIVU?tot:tot/1.115,pc=0;
+  (o.servicios||[]).forEach(function(sv){(sv.parts||[]).forEach(function(p){pc+=(Number(p.cost)||0)*(Number(p.qty)||1);});});
+  return Math.max(0,Math.round((base-pc)*Number(t.com))/100);
+}
+// Semana (lunes a domingo) y mes de las órdenes YA CERRADAS de cada técnico con enlace.
+function tecResumen(conEnlace){
+  var hoy=new Date(),lun=new Date(hoy.getFullYear(),hoy.getMonth(),hoy.getDate()-((hoy.getDay()+6)%7)),mes1=new Date(hoy.getFullYear(),hoy.getMonth(),1);
+  var out={};Object.keys(conEnlace).forEach(function(id){out[id]={semana:0,semana_n:0,mes:0,mes_n:0};});
+  (DB.ordenes||[]).forEach(function(o){
+    if(!o||!out[o.tecnico]||o.estado==='abierta'||o.estado==='pendiente')return;
+    var f=new Date(o.fechaCierre||o.cerrada||o.fecha||0);if(isNaN(f))return;
+    var p=tecParte(o)||0,r=out[o.tecnico];
+    if(f>=mes1){r.mes=Math.round((r.mes+p)*100)/100;r.mes_n++;}
+    if(f>=lun){r.semana=Math.round((r.semana+p)*100)/100;r.semana_n++;}
+  });
+  return out;
+}
+/* Manda la lista COMPLETA de órdenes abiertas asignadas a técnicos con enlace. El servidor
+   (tec_publicar) la toma como la verdad: lo que no está en la lista se le retira al técnico.
+   Si la lista no cambió desde el último envío bueno, no sube (salvo cada 10 min). */
+var _tecPubBusy=false,_tecPubOtra=false;
+async function tecPublicar(forzar){
+  if(TEC_PUERTA===false&&!forzar)return false;
+  if(DB._demo)return false;
+  if(_tecPubBusy){_tecPubOtra=true;return false;}
+  var hay=(DB.tecnicos||[]).some(function(t){return t&&t.portalTok;});
+  var ult={};try{ult=JSON.parse(localStorage.getItem('sf_tec_pub2')||'{}')||{};}catch(e){ult={};}
+  if(!hay&&!ult.h)return true;                     // nunca se ha dado un enlace en este taller
+  _tecPubBusy=true;                                // ANTES del primer await (Codex 2da #2)
+  try{
+    var s=await _tecSesion();if(!s)return false;
+    var conEnlace={};(DB.tecnicos||[]).forEach(function(t){if(t&&t.portalTok&&t.activo!==false)conEnlace[t.id]=1;});
+    var lista=(DB.ordenes||[]).filter(function(o){return o&&o.id&&o.estado==='abierta'&&o.tecnico&&conEnlace[o.tecnico];})
+      .map(function(o){return {ro:o.id,tec_id:o.tecnico,datos:tecDatos(o)};});
+    var resumen=tecResumen(conEnlace);
+    var h=hash32(JSON.stringify([lista,resumen]));
+    if(!forzar&&ult.h===h&&(Date.now()-(ult.at||0))<600000)return true;
+    var r=await s.c.rpc('tec_publicar',{p_trabajos:lista,p_resumen:resumen});
+    if(r.error){if(tecFaltaSQL(r.error))tecPuerta(false);else console.warn('tec publicar',r.error.message);return false;}
+    if(r.data&&r.data.ok===false){console.warn('tec publicar',r.data.err);return false;}
+    tecPuerta(true);
+    try{localStorage.setItem('sf_tec_pub2',JSON.stringify({h:h,at:Date.now()}));}catch(e){}
+    return true;
+  }catch(e){console.warn('tec publicar',e&&e.message);return false;}
+  finally{
+    _tecPubBusy=false;
+    if(_tecPubOtra){_tecPubOtra=false;setTimeout(function(){tecPublicar();},300);}
+  }
+}
+// Baja lo que mandó el técnico y lo mete en la orden. Idempotente: las fotos no se repiten.
+var _tecPullBusy=false,_tecPullOtra=false;
+async function tecPull(){
+  if(TEC_PUERTA===false||DB._demo)return;
+  if(_tecPullBusy){_tecPullOtra=true;return;}
+  _tecPullBusy=true;
+  try{
+    var s=await _tecSesion();if(!s)return;
+    var r;
+    try{r=await s.c.from('tec_trabajos').select('ro,tec_id,estado,reporte,reporte_at').eq('owner',s.uid).is('aplicado_at',null)
+          .not('reporte_at','is',null).neq('estado','quitado').order('reporte_at',{ascending:true}).limit(30);}catch(e){return;}
+    if(r.error){if(tecFaltaSQL(r.error))tecPuerta(false);return;}
+    tecPuerta(true);
+    var filas=r.data||[];if(!filas.length)return;
+    var aplicadas=[],copias={},bitaAntes=(DB.bitacora||[]).length;
+    filas.forEach(function(f){
+      var o=(DB.ordenes||[]).find(function(x){return x.id===f.ro;});if(!o)return;
+      if(!copias[o.id])copias[o.id]={tr:o.tecReporte?JSON.parse(JSON.stringify(o.tecReporte)):undefined,fk:o.tecFotosK?o.tecFotosK.slice():undefined,fn:(o.fotos||[]).length};
+      if(o.tecReporte&&o.tecReporte.at===f.reporte_at){aplicadas.push(f);return;}   // ya estaba: solo falta el acuse
+      var rp=(f.reporte&&typeof f.reporte==='object')?f.reporte:{};
+      o.tecReporte={tec:f.tec_id,estado:f.estado,at:f.reporte_at,
+        hallazgos:String(rp.hallazgos||'').slice(0,4000),
+        recomendaciones:(Array.isArray(rp.recomendaciones)?rp.recomendaciones:[]).slice(0,30).map(function(x){
+          x=x||{};return {nombre:String(x.nombre||'').slice(0,140),nota:String(x.nota||'').slice(0,400),urgencia:String(x.urgencia||'').slice(0,20)};
+        }).filter(function(x){return x.nombre;}),
+        relojSeg:Math.max(0,Math.min(864000,Math.round(Number(rp.reloj_seg)||0)))};
+      var ks=Array.isArray(o.tecFotosK)?o.tecFotosK:[];
+      (Array.isArray(rp.fotos)?rp.fotos:[]).forEach(function(u){
+        if(typeof u!=='string'||u.indexOf('data:image/jpeg;base64,')!==0)return;
+        var k=u.length+':'+hash32(u)+':'+hash32(u.slice(23,4000));
+        if(ks.indexOf(k)!==-1)return;
+        if(!Array.isArray(o.fotos))o.fotos=[];
+        o.fotos.push(storePhoto(u));ks.push(k);
+      });
+      o.tecFotosK=ks;
+      bita('tecnico-reporte',o.id,(tecName(f.tec_id)||f.tec_id)+' · '+f.estado+' · '+ks.length+' fotos');
+      aplicadas.push(f);f._nuevo=1;
+    });
+    var nuevos=aplicadas.filter(function(f){return f._nuevo;}).map(function(f){return f.ro;});
+    if(nuevos.length){
+      if(!saveDB()){   // no guardó: se deshace en memoria y NO se acusa; la próxima vuelta lo reintenta entero
+        Object.keys(copias).forEach(function(id){var o=(DB.ordenes||[]).find(function(x){return x.id===id;});if(!o)return;var c=copias[id];
+          if(c.tr===undefined)delete o.tecReporte;else o.tecReporte=c.tr;if(c.fk===undefined)delete o.tecFotosK;else o.tecFotosK=c.fk;
+          if(Array.isArray(o.fotos))o.fotos.length=c.fn;});
+        if(Array.isArray(DB.bitacora)&&DB.bitacora.length>bitaAntes)DB.bitacora.length=bitaAntes;
+        return;
+      }
+      try{rerenderCurrent();}catch(e){}
+      try{var rt=document.getElementById('rod-title');if(typeof currentDetailRO!=='undefined'&&currentDetailRO&&rt&&rt.offsetParent!==null&&nuevos.indexOf(currentDetailRO.id)!==-1)openRODetail(currentDetailRO.id);}catch(e){}
+      syncToast('Reporte del técnico recibido ✓ ('+nuevos.join(', ')+')');
+    }
+    /* El acuse va DESPUÉS de que la orden quedó guardada. Si el acuse falla, la próxima vuelta
+       ve `tecReporte.at` igual y solo reintenta el acuse (no repite bitácora ni fotos). */
+    for(var j=0;j<aplicadas.length;j++){
+      var f=aplicadas[j];
+      try{var ra=await s.c.from('tec_trabajos').update({aplicado_at:new Date().toISOString()}).eq('owner',s.uid).eq('ro',f.ro).eq('reporte_at',f.reporte_at);
+        if(ra.error)console.warn('tec acuse',f.ro,ra.error.message);}catch(e){}
+    }
+  }finally{
+    _tecPullBusy=false;
+    if(_tecPullOtra){_tecPullOtra=false;setTimeout(function(){tecPull();},300);}
+  }
+}
+// Pasa una recomendación del técnico a la orden (recomendados para el cliente) con TU precio.
+function tecRecAOrden(roId,i){
+  var o=(DB.ordenes||[]).find(function(x){return x.id===roId;});if(!o||!o.tecReporte)return;
+  var x=(o.tecReporte.recomendaciones||[])[i];if(!x)return;
+  var pr=prompt('Precio "desde" para: '+x.nombre+'\n(el cliente lo ve en el recibo y en el enlace de aprobación)','');
+  if(pr===null)return;
+  var precio=parseFloat(String(pr).replace(/[^0-9.]/g,''));
+  if(!(precio>=0)){alert('Escribe un número (ej: 139).');return;}
+  if(!Array.isArray(o.denegados))o.denegados=[];
+  o.denegados.push({nombre:x.nombre,precio:Math.round(precio*100)/100,urgencia:x.urgencia||'recomendado',nota:x.nota||'',deTecnico:o.tecReporte.tec});
+  if(!Array.isArray(o.tecRecsAdded))o.tecRecsAdded=[];
+  o.tecRecsAdded.push(x.nombre);
+  bita('tecnico-recomendacion',o.id,x.nombre+' $'+precio.toFixed(2));
+  if(!saveDB())return;
+  syncToast('Añadida a la orden ✓');
+  try{openRODetail(o.id);}catch(e){}
+}
+function tecReporteHTML(o){
+  var tr=o&&o.tecReporte;if(!tr)return '';
+  var E=_tecEsc,EST={asignado:'Asignado',camino:'De camino',trabajando:'Trabajando',terminado:'✅ Terminado',quitado:'Retirado'};
+  var f='';try{f=new Date(tr.at).toLocaleString('es-PR',{day:'2-digit',month:'short',hour:'numeric',minute:'2-digit'});}catch(e){}
+  var h=tr.relojSeg?(' · reloj '+(tr.relojSeg/3600).toFixed(2)+' h'):'';
+  return '<div class="card"><div class="ch"><i class="ti ti-tool"></i> Reporte del técnico</div><div class="cb" style="font-size:13px">'+
+    '<div style="font-size:11px;color:var(--gray-400);margin-bottom:6px">'+E(tecName(tr.tec)||tr.tec)+' · '+E(EST[tr.estado]||tr.estado)+(f?' · '+E(f):'')+E(h)+'</div>'+
+    (tr.hallazgos?'<div style="white-space:pre-wrap;line-height:1.45">'+E(tr.hallazgos)+'</div>':'<div style="color:var(--gray-400)">Sin notas todavía.</div>')+
+    ((tr.recomendaciones||[]).length?'<div class="fl" style="margin:9px 0 4px">Recomienda</div>'+tr.recomendaciones.map(function(x,i){
+      var ya=(o.tecRecsAdded||[]).indexOf(x.nombre)!==-1;
+      return '<div style="padding:6px 8px;background:var(--gray-50);border-radius:5px;margin-bottom:4px;display:flex;gap:8px;align-items:center"><div style="flex:1;min-width:0"><b>'+E(x.nombre)+'</b>'+(x.urgencia?' <span class="badge '+(x.urgencia==='urgente'?'br':'ba')+'">'+E(x.urgencia)+'</span>':'')+(x.nota?'<div style="font-size:12px;color:var(--gray-600)">'+E(x.nota)+'</div>':'')+'</div>'+
+        (ya?'<span style="font-size:11px;color:var(--green);font-weight:700;white-space:nowrap">✓ En la orden</span>':'<button class="btn sm" style="white-space:nowrap" onclick="tecRecAOrden(\''+E(o.id)+'\','+i+')">+ A la orden</button>')+'</div>';
+    }).join(''):'')+
+    ((o.tecFotosK||[]).length?'<div style="font-size:11px;color:var(--gray-400);margin-top:6px">'+o.tecFotosK.length+' foto(s) del técnico en la galería de la orden.</div>':'')+
+  '</div></div>';
 }
 function tecName(id){if(!id)return '';var t=(DB.tecnicos||[]).find(function(x){return x.id===id;});return t?(t.id+' · '+t.nombre):id;}
 function tecOptionsHTML(sel){return '<option value="">— Sin asignar —</option>'+(DB.tecnicos||[]).map(function(t){return '<option value="'+t.id+'"'+(sel===t.id?' selected':'')+'>'+t.id+' · '+t.nombre+'</option>';}).join('');}
@@ -7546,12 +7799,22 @@ function renderTecnicos(){
     return '<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--gray-50);border-radius:var(--r-sm);margin-bottom:6px">'+
       '<span style="font-family:monospace;font-size:11px;font-weight:800;color:var(--blue);background:var(--blue-light);border-radius:5px;padding:2px 7px">'+t.id+'</span>'+
       '<span style="flex:1;font-size:13px;font-weight:700">'+t.nombre+(t.com?' <span style="font-weight:400;color:var(--gray-400);font-size:11px">· '+t.com+'% com.</span>':'')+'</span>'+
+      '<button onclick="tecEnlace(\''+t.id+'\')" title="Mandar su enlace de ShopFlow Técnico" aria-label="Mandar enlace a '+_tecEsc(t.nombre)+'" style="background:none;border:none;cursor:pointer;font-size:15px">📲</button>'+
+      (t.portalTok?'<button onclick="tecQuitarEnlace(\''+t.id+'\')" title="Quitarle el acceso" aria-label="Quitar acceso a '+_tecEsc(t.nombre)+'" style="background:none;border:none;cursor:pointer;font-size:14px">🚫</button>':'')+
       '<button onclick="editTecnico(\''+t.id+'\')" style="background:none;border:none;cursor:pointer;font-size:14px">✏️</button>'+
       '<button onclick="delTecnico(\''+t.id+'\')" style="background:none;border:none;cursor:pointer;color:var(--red);font-size:15px">✖</button>'+
     '</div>';
   }).join(''):'<div style="font-size:12px;color:var(--gray-400)">Sin técnicos todavía — añade tu equipo arriba.</div>';
+  if(_tecListo&&(DB.tecnicos||[]).some(function(t){return t.id===_tecListo.tid;})){
+    el.innerHTML+='<div style="background:var(--green-light);border-radius:var(--r-sm);padding:10px;margin:6px 0">'+
+      '<div style="font-size:12px;font-weight:700;color:var(--green);margin-bottom:8px">✓ Enlace listo para '+_tecEsc(tecName(_tecListo.tid))+'</div>'+
+      '<div style="display:flex;gap:6px"><a class="btn sm" style="flex:1;text-align:center;text-decoration:none;background:#25D366;color:#fff;border-color:#25D366" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text='+encodeURIComponent(_tecListo.txt)+'">Mandar por WhatsApp</a>'+
+      '<button class="btn sm" style="flex:1" onclick="tecCopiarEnlace()">Copiar mensaje</button></div></div>';
+  }
+  if((DB.tecnicos||[]).length)el.innerHTML+='<div style="font-size:11px;color:var(--gray-500);margin-top:4px;line-height:1.4">📲 =mandarle su enlace de <b>ShopFlow Técnico</b>: ve solo las órdenes abiertas que le asignes (sin precios ni otros clientes) y te manda fotos, hallazgos y recomendaciones.'+
+    (TEC_PUERTA===true?'':' <a href="#" onclick="tecCopiarSQL();return false" style="color:var(--blue);font-weight:700">Copiar el SQL del portal</a> (una sola vez, en Supabase).')+'</div>';
 }
-function asignarTec(roId,tid){var o=DB.ordenes.find(function(x){return x.id===roId;});if(!o)return;o.tecnico=tid;saveDB();}
+function asignarTec(roId,tid){var o=DB.ordenes.find(function(x){return x.id===roId;});if(!o)return;o.tecnico=tid;saveDB();try{tecPublicar();}catch(e){}}
 // ============ ASESORES DE SERVICIO (quién vendió el trabajo) ============
 function addAsesor(){
   var el=document.getElementById('ase-n');var n=(el?el.value:'').trim();

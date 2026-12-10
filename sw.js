@@ -1,7 +1,7 @@
 // ShopFlow service worker — la app abre SIN internet (mecánico móvil = señal mala).
 // Estrategia: index.html va red-primero (siempre fresco online, cache offline);
 // CDN y assets van cache-primero. Sube CACHE_V cuando cambie la estrategia.
-var CACHE_V='shopflow-v57';
+var CACHE_V='shopflow-v58';
 
 self.addEventListener('install',function(e){
   e.waitUntil(
@@ -38,6 +38,16 @@ self.addEventListener('fetch',function(e){
   // copia de la fila del taller (syncPull) y no veía lo que guardaba el otro equipo. NO tocar.
   // (Codex 19-nov #2: las FOTOS de Storage /storage/v1/... siguen en cache para verlas sin señal.)
   if((url.hostname==='supabase.co'||url.hostname.slice(-12)==='.supabase.co')&&url.pathname.indexOf('/storage/')!==0)return;
+
+  // Portal del técnico (tecnico.html#token): siempre red, nunca caché. Sin esto, abrirlo en un
+  // equipo del taller lo guardaba como './index.html' (la rama de abajo) y la app abría el portal.
+  // (Codex 10-dic #20: con un simple `return` el navegador podía servirlo de SU caché HTTP, viejo.)
+  if(url.origin===location.origin&&url.pathname.slice(-13)==='/tecnico.html'){
+    e.respondWith(fetch(req,{cache:'no-store'}).catch(function(){
+      return new Response('<meta name=viewport content="width=device-width"><p style="font:16px sans-serif;padding:40px;text-align:center">Sin señal. Conéctate y vuelve a abrir ShopFlow Técnico.</p>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
+    }));
+    return;
+  }
 
   // App shell: red primero (deploy de GitHub Pages llega al instante), cache si no hay señal
   if(url.origin===location.origin&&(req.mode==='navigate'||url.pathname.endsWith('/index.html')||url.pathname.endsWith('/'))){

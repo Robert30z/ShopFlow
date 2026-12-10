@@ -2,6 +2,31 @@
 
 > Update this file at the end of every working session so the next session resumes instead of restarting.
 
+## 🚦 CONTINUA AQUI — 2026-12-10 (PORTAL DEL TÉCNICO — v58)
+
+**QUÉ ES:** Michael (TEC-1) y Solimar (TEC-2) trabajan carros que Roberto les pasa. `tecnico.html#<token>` = su app
+en el iPad: SOLO las órdenes abiertas que se les asignan (cliente, tel, carro, VIN, queja, trabajos, `techNotes`),
+estado (camino/trabajando/terminado), reloj, hallazgos, hasta 10 fotos, recomendaciones, y "tu parte (estimado)" +
+semana/mes. Nunca precios de la orden, ni otros clientes, ni borrar.
+**NUBE:** `supabase/tecnicos.sql` (idempotente). El técnico NO tiene cuenta: token de 128 bits y 2 puertas
+security definer (`tec_listar`, `tec_reportar`, allowlist + topes). El dueño publica SOLO por `tec_publicar(lista, resumen)`
+(allowlist de campos, reconciliación: lo que no viene se retira, limpia el reporte al cambiar de técnico o reabrir,
+advisory lock). `authenticated` solo puede `select` y `update(aplicado_at)` en `tec_trabajos`.
+**APP:** Ajustes → Técnicos → 📲 (crea/rota el acceso, publica, enseña "Mandar por WhatsApp" con un 2do toque: iOS
+bloquea compartir después de un await) y 🚫. `tecPull` baja el reporte a `o.tecReporte` + fotos a `o.fotos`
+(dedupe `o.tecFotosK`), acuse `aplicado_at` solo después de `saveDB()` bueno (si falla se deshace en memoria).
+"+ A la orden" pasa una recomendación a `o.denegados` con el precio que pone Roberto. Parte del técnico =
+(total/1.115 − costo de piezas) × com% (regla 80/20, piezas al costo). La tarjeta de técnicos del P&L usa la misma
+`tecParte()` desde v58 (antes era total/1.115 × com%, sin restar piezas).
+**AVISO:** `Desktop/HQ/Jarvis/tec_avisos.js` (lee por CDP con la sesión de la pestaña ShopFlow) + `jarvis.py vigia`.
+**SW:** `tecnico.html` va siempre a la red (`no-store`); antes se guardaba como `./index.html`.
+**CODEX (2 pasadas, 25 + 11):** arreglados los reales. **Aceptado:** token recordado en el iPad (iPad compartido =
+entra el último), 2 iPads del mismo técnico pisan el reporte (no hay `reporte_rev`), textos libres pueden llevar un
+precio si Roberto lo escribe ahí, portal sin modo offline, una foto que el técnico quita no se borra de la orden,
+mismo origen que la app del dueño (no abrir el portal en el iPad del taller).
+**PRUEBAS:** sin nube real todavía (falta correr el SQL): portal con RPC simulado (iPad/cel, carrera de envíos), dueño
+con cliente simulado (publica sin precios, retira, baja sin duplicar, deshace si no guarda). Suite completa verde.
+
 ## 🚦 CONTINUA AQUI — 2026-11-27 (ESTIMADOS — v52)
 
 **✅ EN VIVO Y VERIFICADO CONTRA EL SERVIDOR:** `main` 9ffb765, GitHub Pages sirve **v52** (`sw.js` shopflow-v52),
