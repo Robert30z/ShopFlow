@@ -516,7 +516,7 @@ textarea{resize:vertical;min-height:52px;line-height:1.5}
 /* VERSIÓN VISIBLE — tiene que cuadrar con `CACHE_V` en sw.js (lo vigila test/version.js).
    Sin esto, la única forma de saber si el iPad ya cogió el código nuevo era adivinar: recargaba
    dos veces y se quedaba con la duda de si habia agarrado. Ahora Ajustes se lo dice de frente. */
-var APP_V='v58';
+var APP_V='v59';
 var MESES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 var DB={ordenes:[],clientes:[],garage:[],gastos:[],suplidores:[],ordenesS:[],inventario:[],serviceParts:{},citas:[],svcsCustom:[],catsCustom:[],tecnicos:[],tecCounter:0,jobsCustom:[],promos:[],roCounter:0,settings:{laborRate:103,shopName:'',shopPhone:'',shopAddress:''}};
 /* (24-nov) Marca del taller: un taller nuevo arranca SIN nombre (antes heredaba 'Pit Stop'). Todo texto
@@ -779,8 +779,11 @@ function hash32(s){var h=5381,i=s.length;while(i)h=(h*33^s.charCodeAt(--i))>>>0;
    (`fpFacturaLegacy`), o el guard marcaría como alterada toda factura ya cerrada. */
 function fpFactura(o){
   try{
-    return hash32(JSON.stringify([o.cliente||'',o.tel||'',o.vehiculo||{},o.servicios||[],o.denegados||[],
-      o.total||0,o.descuento||0,o.descTipo||'',o.descValor||0,!!o.cortesia,o.pago||'']));
+    var a=[o.cliente||'',o.tel||'',o.vehiculo||{},o.servicios||[],o.denegados||[],
+      o.total||0,o.descuento||0,o.descTipo||'',o.descValor||0,!!o.cortesia,o.pago||''];
+    // (Codex 13-dic #5) una DEVUELTA sella tambien su devolucion; las ordenes sin ella dan la huella de siempre
+    if(o.devuelta)a.push(['dv',o.devuelta.ts||'',Number(o.devuelta.monto)||0,o.devuelta.metodo||'',o.devuelta.motivo||'']);
+    return hash32(JSON.stringify(a));
   }catch(e){return '';}
 }
 function fpFacturaLegacy(o){
@@ -814,6 +817,8 @@ function sellarAhora(roId){
 function reabrirOrden(roId,opts){
   opts=opts||{};
   var o=(DB.ordenes||[]).find(function(x){return x.id===roId;});if(!o)return false;
+  // (Codex 13-dic 2a #2) una DEVUELTA es final; solo el propio flujo de devolución la reabre (opts.devolucion)
+  if(o.devuelta&&!opts.devolucion){if(!opts.callado)alert('Esta orden fue DEVUELTA al cliente: queda cerrada así. Si el cliente vuelve, abre una orden nueva.');return false;}
   if(!facturaSellada(o)){if(!opts.callado)alert('Esta orden no está cerrada — la puedes editar directamente.');return false;}
   var m=opts.motivo!==undefined?opts.motivo
         :prompt('Reabrir la factura '+roId+' para corregirla.\n\n¿Por qué? — queda escrito en la bitácora y la\nversión actual se guarda tal como está, sin borrarse.','error en el total');
@@ -903,6 +908,15 @@ function conciliarSinCargo(o){
   if(!o||!sinCargo(o))return 0;
   var cobrado=Math.round(sumaPagos(o)*100)/100;
   if(cobrado<=0.005)return 0;
+  if(o.devuelta){   // (Codex 13-dic #11) cobro que entró después de devolver: también se devuelve, y cuenta como devolución
+    alert('⚠️ La orden '+o.id+' está DEVUELTA pero entraron $'+cobrado.toFixed(2)+' después.\n\nEse dinero también es del cliente: DEVUÉLVESELO.\nLo registro como parte de la devolución.');
+    if(facturaSellada(o))reabrirOrden(o.id,{motivo:'cobro que entró después de la devolución',callado:true,devolucion:true});
+    registrarDevolucion(o,cobrado,o.pago,'DEVOLUCIÓN: cobro que entró después de devolver');
+    o.devuelta.monto=Math.round(((Number(o.devuelta.monto)||0)+cobrado)*100)/100;
+    sellarFactura(o);
+    bita('devolucion',o.id,'$'+cobrado.toFixed(2)+' más devueltos (entraron después de la devolución)');
+    return cobrado;
+  }
   var etiqueta=o.garantia?'por GARANTÍA':'como CORTESÍA';
   alert('⚠️ Esta orden ya tenía $'+cobrado.toFixed(2)+' cobrados y la estás dejando '+etiqueta+' (total $0).\n\n'+
         'Ese dinero es del cliente: DEVUÉLVESELO.\n\n'+
@@ -979,9 +993,44 @@ function esContable(o){return !!o&&o.estado!=='abierta';}
    Antes solo existía "cortesía", así que un cambio por garantía había que apuntarlo como
    regalo y ensuciaba las finanzas. Una sola definición para "el cliente paga $0", y la
    etiqueta la decide `motivoSinCargo` — así los dos casos salen separados en KPIs y CSV. */
-function sinCargo(o){return !!(o&&(o.cortesia||o.garantia));}
-function motivoSinCargo(o){return !o?'':(o.garantia?'GARANTÍA':(o.cortesia?'CORTESÍA DEL TALLER':''));}
-function iconoSinCargo(o){return !o?'':(o.garantia?'🛡':(o.cortesia?'🤝':''));}
+/* DEVUELTA (13-dic-2026, pedido del dueño): el cliente no quedó bien y se le devolvió el dinero.
+   NO es cortesía (trabajo regalado) ni garantía: es plata que entró y salió. Queda total $0 como
+   las otras dos (por eso entra en sinCargo), pero con su propia marca `o.devuelta` para contarla
+   aparte. La salida del dinero es un renglón negativo del libro de pagos (registrarDevolucion). */
+function sinCargo(o){return !!(o&&(o.cortesia||o.garantia||o.devuelta));}
+function motivoSinCargo(o){return !o?'':(o.devuelta?'TRABAJO ANULADO (ORDEN DEVUELTA)':(o.garantia?'GARANTÍA':(o.cortesia?'CORTESÍA DEL TALLER':'')));}
+function iconoSinCargo(o){return !o?'':(o.devuelta?'↩️':(o.garantia?'🛡':(o.cortesia?'🤝':'')));}
+function devolverOrden(roId){
+  var o=(DB.ordenes||[]).find(function(x){return x.id===roId;});if(!o)return false;
+  if(o.devuelta){alert('Esta orden ya está marcada como DEVUELTA.');return false;}
+  if(o.estado==='abierta'){alert('La orden sigue abierta: no se cobró nada que devolver.');return false;}
+  if(o.cortesia||o.garantia){alert('Esta orden es de '+(o.cortesia?'cortesía':'garantía')+': si entró dinero, se devuelve por su propio cierre, no aquí.');return false;}
+  var cobrado=Math.round(sumaPagos(o)*100)/100;
+  if(cobrado<=0.005){alert('Esta orden no tiene dinero cobrado: no hay nada que devolver.');return false;}
+  var metodo=prompt('Devolver $'+cobrado.toFixed(2)+' al cliente de la orden '+roId+'.\n\n¿Por dónde se le devolvió? (ATH, Efectivo...)',o.pago||'ATH');
+  if(metodo===null)return false;
+  var motivo=prompt('¿Por qué se le devolvió? — queda escrito en la orden y en la bitácora.','');
+  if(motivo===null)return false;
+  motivo=(motivo||'').trim();
+  if(!motivo){alert('Escribe el motivo: es lo que diferencia una devolución de un error.');return false;}
+  if(!confirm('¿Marcar '+roId+' como DEVUELTA?\n\n• Sale $'+cobrado.toFixed(2)+' por '+(metodo||'—')+' en el libro de pagos\n• El total queda en $0\n• Cuenta aparte en Devoluciones\n\nHazlo solo si YA le devolviste el dinero.'))return false;
+  return conFacturaEditable(roId,'registrar la devolución al cliente',function(oo){
+    // (Codex 13-dic #1/#2) mientras contestaba, otro equipo pudo cobrar o devolver: se vuelve a mirar
+    if(oo.devuelta){alert('Otro equipo ya la marcó DEVUELTA. No hice nada.');openRODetail(oo.id);return false;}
+    var ahora=Math.round(sumaPagos(oo)*100)/100;
+    if(Math.abs(ahora-cobrado)>0.005){alert('Lo cobrado cambió mientras contestabas ($'+cobrado.toFixed(2)+' → $'+ahora.toFixed(2)+'). No hice nada: vuelve a tocar el botón.');openRODetail(oo.id);return false;}
+    registrarDevolucion(oo,cobrado,metodo,'DEVOLUCIÓN: '+motivo);
+    oo.devuelta={ts:new Date().toISOString(),dev:deviceLabel(),monto:cobrado,metodo:(metodo||'').trim(),motivo:motivo};
+    oo.estado='pagado';oo.pagadoFecha=oo.pagadoFecha||oo.devuelta.ts;
+    oo._editedAt=oo.devuelta.ts;
+    recalcROTotal(oo);
+    sellarFactura(oo);
+    bita('devolucion',oo.id,'$'+cobrado.toFixed(2)+' devueltos por '+(metodo||'—')+' — DEVUELTA: '+motivo);
+    if(!saveDB())return false;
+    openRODetail(oo.id);
+    return true;
+  });
+}
 /* Hasta cuándo cubre la garantía de una pieza (la del fabricante que él revende).
    `warrantyMonths` + la fecha de compra. Sin meses, no hay garantía que perseguir. */
 function garantiaHasta(p){
@@ -2994,6 +3043,7 @@ function terminarDesdeAsistente(){
   if(!RO.cliente){alert('Agrega el nombre del cliente antes de cerrar.');gotoStep(0);return;}
   if(!RO.servicios||!RO.servicios.length){alert('Agrega al menos un servicio antes de cerrar.');gotoStep(2);return;}
   // Cortesia y garantia tienen su propio cierre (motivo obligatorio, pago 'Cortesía'/'Garantía'): van por el paso de Cierre
+  if(RO.devuelta){alert('Esta orden fue DEVUELTA al cliente: no se vuelve a cerrar ni a cobrar.');return;}
   if(RO.cortesia||RO.garantia){alert('Esta orden es de '+(RO.cortesia?'cortesía':'garantía')+': ciérrala en el paso de Cierre para que quede con su motivo.');gotoStep(8);return;}
   var guardada=(DB.ordenes||[]).find(function(x){return x.id===RO.id;});
   // Codex 18-nov: una copia vieja en pantalla NUNCA pisa una orden que ya se cobro en otro equipo
@@ -3561,6 +3611,7 @@ function limpiarPrecioFinal(){
   calcEst();
 }
 function setCortesiaRO(on){
+  if(on&&RO.devuelta){alert('Esta orden fue DEVUELTA: no puede ser cortesía también.');var _c=document.getElementById('est-cort');if(_c)_c.checked=false;return;}
   RO.cortesia=!!on;
   if(on&&RO.garantia){RO.garantia=false;RO.garantiaMotivo='';RO.garantiaRO='';
     var gk=document.getElementById('est-gar');if(gk)gk.checked=false;
@@ -3569,6 +3620,7 @@ function setCortesiaRO(on){
   calcEst();
 }
 function setGarantiaRO(on){
+  if(on&&RO.devuelta){alert('Esta orden fue DEVUELTA: no puede ser garantía también.');var _g=document.getElementById('est-gar');if(_g)_g.checked=false;return;}
   RO.garantia=!!on;
   if(on&&RO.cortesia){RO.cortesia=false;RO.cortesiaMotivo='';
     var ck=document.getElementById('est-cort');if(ck)ck.checked=false;
@@ -3690,7 +3742,7 @@ function calcEst(){
       (partsTotal>0?'<div class="er" style="font-size:12px"><span style="color:var(--gray-500)">Piezas</span><span>$'+partsTotal.toFixed(2)+'</span></div>':'')+
       (m.manual&&Math.abs(m.ajuste)>=0.005?'<div class="er" style="font-size:12px"><span style="color:var(--blue);font-weight:700">Ajuste acordado con el cliente</span><span style="color:var(--blue);font-weight:700">'+(m.ajuste<0?'− $':'+ $')+Math.abs(m.ajuste).toFixed(2)+'</span></div>':'')+
       (descAmt>0&&!sinCargo(RO)?'<div class="er" style="font-size:12px"><span style="color:var(--green)">Descuento'+(RO.descTipo==='$'?'':' ('+d+'%)')+'</span><span style="color:var(--green)">— $'+descAmt.toFixed(2)+'</span></div>':'')+
-      (sinCargo(RO)?'<div class="er" style="font-size:12px"><span style="color:var(--blue);font-weight:700">'+iconoSinCargo(RO)+' '+(RO.garantia?'Garantía — sin costo':'Cortesía del taller')+'</span><span style="color:var(--blue);font-weight:700">— $'+sub.toFixed(2)+'</span></div>':'');
+      (sinCargo(RO)?'<div class="er" style="font-size:12px"><span style="color:var(--blue);font-weight:700">'+iconoSinCargo(RO)+' '+(RO.devuelta?'Devuelta al cliente':RO.garantia?'Garantía — sin costo':'Cortesía del taller')+'</span><span style="color:var(--blue);font-weight:700">— $'+sub.toFixed(2)+'</span></div>':'');
   }
   return tot;
 }
@@ -3776,6 +3828,7 @@ function upsertRO(){
   if(RO.estimadoId)estMarcarConvertido(RO);
 }
 function saveOpenRO(){
+  if(RO&&RO.devuelta){alert('Esta orden fue DEVUELTA al cliente: no se edita ni se vuelve a abrir.');return;}
   if(!RO.cliente){alert('Agrega el nombre del cliente antes de guardar.');gotoStep(0);return;}
   RO.estado='abierta';
   calcEst();RO.total=Math.round(RO.total*100)/100;
@@ -3791,6 +3844,7 @@ function saveOpenRO(){
   alert('Orden '+RO.id+' guardada como ABIERTA ✓\n\nFirmas, fotos e inspección protegidas'+(bkO?' y respaldándose a la nube':'')+'. Puedes cerrar la app y continuarla luego desde Órdenes → '+RO.id+'.');
 }
 function saveRO(){
+  if(RO&&RO.devuelta){alert('Esta orden fue DEVUELTA al cliente: no se edita ni se vuelve a cerrar.');return;}
   if(!RO.cliente){alert('Agrega el nombre del cliente.');gotoStep(0);return;}
   if(!RO.servicios.length){alert('Agrega al menos un servicio.');gotoStep(2);return;}
   if(RO.cortesia&&!(RO.cortesiaMotivo||'').trim()){alert('Escribe el motivo de la cortesía — queda en el registro para el contable.');gotoStep(4);return;}
@@ -3998,9 +4052,15 @@ function exportPDF(){
   // Pago: claro debajo del total
   var pagado=RO.estado==='pagado';
   doc.setFont(undefined,'normal');doc.setFontSize(9);doc.setTextColor(68,68,68);
+  if(RO.devuelta){   // (Codex 13-dic #6) una devuelta no dice PAGADO: dice cuánto se le devolvió y por dónde
+    doc.text('Devuelto al cliente: $'+(Number(RO.devuelta.monto)||0).toFixed(2)+' por '+(RO.devuelta.metodo||'—')+' ('+fechaCorta(RO.devuelta.ts)+')',M,y);
+    doc.setFont(undefined,'bold');doc.setTextColor(215,25,32);
+    doc.text('ORDEN ANULADA',W-M,y,{align:'right'});y+=6;
+  }else{
   doc.text('Método de pago: '+(RO.pago||'—'),M,y);
   doc.setFont(undefined,'bold');doc.setTextColor(pagado?20:215,pagado?110:25,pagado?60:32);
   doc.text(pagado?'PAGADO':'PENDIENTE DE PAGO',W-M,y,{align:'right'});y+=6;
+  }
   var _abo=RO.abonado||0;
   if(!pagado&&_abo>0){
     var _bal=Math.max(0,totalFinal-_abo);
@@ -4433,7 +4493,7 @@ function buildFlotaStmt(emp,ym){
     var tot=o.total||0;fact+=tot;
     var abo=o.abonado||0;
     if(o.estado==='pagado')pagado+=tot;else{pagado+=abo;pendMes+=balanceRO(o);}
-    rows.push({fecha:d.toLocaleDateString('es-PR'),id:o.id,cliente:o.cliente,veh:veh,svcs:svcs,total:tot,estado:o.estado,cortesia:!!o.cortesia});
+    rows.push({fecha:d.toLocaleDateString('es-PR'),id:o.id,cliente:o.cliente,veh:veh,svcs:svcs,total:tot,estado:o.estado,cortesia:!!o.cortesia,devuelta:!!o.devuelta});
   });
   var pendTotal=porCobrarTotal(DB.ordenes.filter(function(o){return o.empresa===emp;}));
   return {rows:rows,facturado:fact,pagado:pagado,pendMes:pendMes,pendTotal:pendTotal};
@@ -4462,7 +4522,7 @@ function flotaPDF(emp){
     var vl=doc.splitTextToSize(r.veh,46);var sl=doc.splitTextToSize(r.svcs||'—',70);
     doc.text(r.fecha,14,y);doc.text(r.id,34,y);doc.text(vl,56,y);doc.text(sl,105,y);
     doc.text('$'+r.total.toFixed(2),180,y);
-    doc.text(r.cortesia?'CORTESÍA':(r.estado==='pagado'?'PAGADO':'PENDIENTE'),196,y,{align:'right'});
+    doc.text(r.devuelta?'DEVUELTA':r.cortesia?'CORTESÍA':(r.estado==='pagado'?'PAGADO':'PENDIENTE'),196,y,{align:'right'});
     y+=Math.max(vl.length,sl.length)*4+2;
   });
   y+=2;doc.line(120,y,196,y);y+=5;
@@ -4482,7 +4542,7 @@ function waFlota(emp){
   var st=buildFlotaStmt(emp,ym);
   var msg='📋 *Estado de cuenta — '+emp+'* ('+ym+')\n'+
     taller()+'\n\n'+
-    st.rows.map(function(r){return '• '+r.fecha+' '+r.veh+' — '+(r.svcs||'servicio')+' — $'+r.total.toFixed(2)+(r.cortesia?' (cortesía 🤝)':(r.estado==='pagado'?' ✓':' ⏳'));}).join('\n')+
+    st.rows.map(function(r){return '• '+r.fecha+' '+r.veh+' — '+(r.svcs||'servicio')+' — $'+r.total.toFixed(2)+(r.devuelta?' (devuelta ↩️)':r.cortesia?' (cortesía 🤝)':(r.estado==='pagado'?' ✓':' ⏳'));}).join('\n')+
     '\n\nFacturado: $'+st.facturado.toFixed(2)+'\nPagado: $'+st.pagado.toFixed(2)+
     '\n*Balance pendiente: $'+st.pendTotal.toFixed(2)+'*'+
     (DB.settings.athMovil?'\n\n💳 ATH Móvil: '+DB.settings.athMovil:'')+
@@ -5137,10 +5197,10 @@ function roCardHTML(o){
   var time=new Date(o.fecha).toLocaleTimeString('es-PR',{hour:'2-digit',minute:'2-digit'});
   var inspR=Object.values(o.insp||{}).filter(function(v){return v==='rojo';}).length;
   var denCount=(o.denegados||[]).filter(function(d){return !d.auto||(d.auto&&d.confirmed);}).length;
-  return '<div onclick="openRODetail(\''+o.id+'\')" style="background:var(--white);border-radius:var(--r-lg);padding:12px 14px;margin-bottom:8px;box-shadow:0 1px 3px rgba(0,0,0,.07);cursor:pointer;border-left:4px solid '+(o.estado==='pagado'?'var(--green)':o.estado==='abierta'?'var(--blue)':'var(--amber)')+'">'+
+  return '<div onclick="openRODetail(\''+o.id+'\')" style="background:var(--white);border-radius:var(--r-lg);padding:12px 14px;margin-bottom:8px;box-shadow:0 1px 3px rgba(0,0,0,.07);cursor:pointer;border-left:4px solid '+(o.devuelta?'var(--red)':o.estado==='pagado'?'var(--green)':o.estado==='abierta'?'var(--blue)':'var(--amber)')+'">'+
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">'+
       '<div style="display:flex;align-items:center;gap:8px"><span style="font-size:14px;font-weight:700;color:var(--ink)">'+o.id+'</span><span style="font-size:11px;color:var(--gray-400)">'+time+'</span></div>'+
-      '<span class="badge '+(o.estado==='pagado'?'bg':o.estado==='abierta'?'bb':'ba')+'">'+(o.estado==='pagado'?'Pagado':o.estado==='abierta'?'Abierta':'Pendiente')+'</span>'+
+      '<span class="badge '+(o.devuelta?'br':o.estado==='pagado'?'bg':o.estado==='abierta'?'bb':'ba')+'">'+(o.devuelta?'Devuelta':o.estado==='pagado'?'Pagado':o.estado==='abierta'?'Abierta':'Pendiente')+'</span>'+
     '</div>'+
     '<div style="font-size:13px;font-weight:700">'+o.cliente+'</div>'+
     '<div style="font-size:12px;color:var(--gray-400);margin-top:1px">'+veh+(o.vehiculo&&o.vehiculo.tag?' · '+o.vehiculo.tag:'')+'</div>'+
@@ -5235,9 +5295,9 @@ function openRODetail(roId){
 
   var html='<div style="padding:14px 16px">';
   // Status banner
-  html+='<div style="background:'+(o.estado==='pagado'?'var(--green-light)':o.estado==='abierta'?'var(--blue-light)':'var(--amber-light)')+';border-radius:var(--r-md);padding:12px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center">'+
+  html+='<div style="background:'+(o.devuelta?'var(--red-light)':o.estado==='pagado'?'var(--green-light)':o.estado==='abierta'?'var(--blue-light)':'var(--amber-light)')+';border-radius:var(--r-md);padding:12px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center">'+
     '<div><div style="font-size:11px;color:var(--gray-500);font-weight:600">'+new Date(o.fecha).toLocaleDateString('es-PR',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'</div><div style="font-size:11px;color:var(--gray-500)">'+new Date(o.fecha).toLocaleTimeString('es-PR',{hour:'2-digit',minute:'2-digit'})+'</div></div>'+
-    '<span class="badge '+(o.estado==='pagado'?'bg':o.estado==='abierta'?'bb':'ba')+'" style="font-size:12px">'+(o.estado==='pagado'?'PAGADO':o.estado==='abierta'?'ABIERTA':'PENDIENTE')+'</span>'+
+    '<span class="badge '+(o.devuelta?'br':o.estado==='pagado'?'bg':o.estado==='abierta'?'bb':'ba')+'" style="font-size:12px">'+(o.devuelta?'DEVUELTA':o.estado==='pagado'?'PAGADO':o.estado==='abierta'?'ABIERTA':'PENDIENTE')+'</span>'+
   '</div>';
   // Signature evidence (legal proof)
   if(o.sigData&&(o.sigData.sig1||o.sigData.sig2)){
@@ -5314,6 +5374,8 @@ function openRODetail(roId){
   html+='<div class="card"><div class="ch"><i class="ti ti-tools"></i> Servicios realizados</div><div class="cb">'+
     (o.servicios||[]).map(function(sv){var laborC=(sv.laborHours||0)*rate;return '<div style="padding:5px 0;border-bottom:1px solid var(--gray-100)"><div class="er" style="border:none;padding:2px 0"><span style="font-weight:700">'+(sv.n||sv.nombre)+((sv.qty||1)>1?' ×'+sv.qty:'')+'</span><span style="font-weight:700">$'+((sv.ep||sv.precio||0)*(sv.qty||1)).toFixed(2)+'</span></div>'+(sv.laborHours>0?'<div style="font-size:10px;color:var(--gray-400)">Mano de obra: '+sv.laborHours+'h × $'+rate+' = $'+laborC.toFixed(2)+'</div>':'')+'</div>';}).join('')+
     '<div class="er" style="margin-top:4px"><span>Subtotal</span><span>$'+sub.toFixed(2)+'</span></div>'+
+    (o.devuelta?'<div class="er"><span style="color:var(--red);font-weight:700">↩️ Orden anulada (devuelta) — '+_tecEsc(o.devuelta.motivo||'')+'</span><span style="color:var(--red);font-weight:700">— $'+sub.toFixed(2)+'</span></div>'+
+      '<div class="er"><span style="color:var(--red)">Dinero devuelto al cliente ('+_tecEsc(o.devuelta.metodo||'—')+', '+fechaCorta(o.devuelta.ts)+')</span><span style="color:var(--red)">$'+(Number(o.devuelta.monto)||0).toFixed(2)+'</span></div>':'')+
     (o.cortesia?'<div class="er"><span style="color:var(--blue);font-weight:700">🤝 Cortesía del taller'+(o.cortesiaMotivo?' — '+o.cortesiaMotivo:'')+'</span><span style="color:var(--blue);font-weight:700">— $'+(o.cortesiaValor||sub).toFixed(2)+'</span></div>':'')+
     (_m.manual&&Math.abs(_m.ajuste)>=0.005?'<div class="er"><span style="color:var(--blue);font-weight:700">Ajuste acordado con el cliente</span><span style="color:var(--blue);font-weight:700">'+(_m.ajuste<0?'− $':'+ $')+Math.abs(_m.ajuste).toFixed(2)+'</span></div>':'')+
     (o.garantia?'<div class="er"><span style="color:var(--green);font-weight:700">🛡 Garantía — sin costo'+(o.garantiaMotivo?' — '+o.garantiaMotivo:'')+(o.garantiaRO?' · orden original '+o.garantiaRO:'')+'</span><span style="color:var(--green);font-weight:700">— $'+(o.garantiaValor||sub).toFixed(2)+'</span></div>':'')+
@@ -5393,7 +5455,7 @@ function openRODetail(roId){
       +'<div style="font-size:12.5px;font-weight:800;color:var(--green);margin-bottom:3px"><i class="ti ti-lock"></i> FACTURA CERRADA Y SELLADA</div>'
       +'<div style="font-size:11.5px;color:var(--gray-500);line-height:1.5">Sellada el '+fechaCorta(o._cerrada.ts)+' por $'+((o._cerrada.total||0).toFixed(2))+'. Ya no se puede cambiar sin dejar rastro — eso es lo que la hace valer si un cliente reclama.</div>'
       +(o._versiones&&o._versiones.length?'<div style="font-size:11px;color:var(--gray-400);margin-top:5px">Corregida '+o._versiones.length+' vez(ces); las versiones anteriores están guardadas.</div>':'')
-      +'<button class="btn sm full" onclick="reabrirOrden(\''+o.id+'\')" style="margin-top:8px"><i class="ti ti-lock-open"></i> Reabrir para corregir</button>'
+      +(o.devuelta?'':'<button class="btn sm full" onclick="reabrirOrden(\''+o.id+'\')" style="margin-top:8px"><i class="ti ti-lock-open"></i> Reabrir para corregir</button>')
       +'</div>';
   }
   // Órdenes ya pagadas de ANTES del candado: no se sellan solas (no puedo saber si se alteraron
@@ -5404,6 +5466,9 @@ function openRODetail(roId){
       +'<div style="font-size:11.5px;color:var(--gray-500);line-height:1.5">Está cobrada pero se puede editar. Séllala para que quede fija y valga como evidencia. Revisa que los datos estén correctos antes.</div>'
       +'<button class="btn sm full" onclick="sellarAhora(\''+o.id+'\')" style="margin-top:8px"><i class="ti ti-lock"></i> Revisé — sellar esta factura</button>'
       +'</div>';
+  }
+  if(!o.devuelta&&!o.cortesia&&!o.garantia&&o.estado!=='abierta'&&sumaPagos(o)>0.005){
+    html+='<button class="btn sm full" onclick="devolverOrden(\''+o.id+'\')" style="margin-bottom:10px;color:var(--red);border-color:var(--red)"><i class="ti ti-arrow-back-up"></i> Le devolví el dinero al cliente</button>';
   }
   // Actions
   if(o.estado==='abierta'){
@@ -5572,6 +5637,10 @@ function cerrarElDia(){
   t+='Ordenes de hoy: '+r.ordenesHoy+L;
   t+='Vendido hoy: $'+r.vendidoHoy.toFixed(2)+L;
   t+='COBRADO hoy: $'+r.caja.total.toFixed(2)+L;
+  // (Codex 13-dic #12) lo devuelto hoy va aparte: el COBRADO de arriba ya es neto de esto
+  var _h0=new Date();_h0.setHours(0,0,0,0);var _dvHoy=0;
+  (DB.ordenes||[]).forEach(function(o){(o.pagos||[]).forEach(function(p){if(p&&p.devolucion&&p.monto<0&&new Date(p.ts)>=_h0)_dvHoy+=-p.monto;});});
+  if(_dvHoy>0.005)t+='DEVUELTO a clientes hoy: $'+_dvHoy.toFixed(2)+' (ya restado del cobrado)'+L;
   var met=Object.keys(r.caja.porMetodo||{});
   if(met.length){
     t+=L+'Cuenta esto contra lo que tienes encima:'+L;
@@ -5699,7 +5768,8 @@ function waRecibo(roId){
   var veh=vehTxt(o,'');
   var msg='Saludos '+(o.cliente||'')+', le saluda '+taller()+' 🔧\n\n'+
     'Su orden '+o.id+(veh?' ('+veh+')':'')+' está lista.\n'+
-    (o.garantia?'Total: $0.00 — CUBIERTO POR GARANTÍA 🛡'+(o.garantiaRO?' (orden original '+o.garantiaRO+')':''):
+    (o.devuelta?'Orden anulada: le devolvimos $'+(Number(o.devuelta.monto)||0).toFixed(2)+' por '+(o.devuelta.metodo||'—')+'. No tiene balance pendiente.':
+     o.garantia?'Total: $0.00 — CUBIERTO POR GARANTÍA 🛡'+(o.garantiaRO?' (orden original '+o.garantiaRO+')':''):
      o.cortesia?'Total: $0.00 — CORTESÍA DEL TALLER 🤝':
      'Total: $'+(o.total||0).toFixed(2)+(o.estado==='pagado'?' — PAGADO ✓':' — pendiente de pago ('+(o.pago||'ATH Móvil')+')'))+'\n\n'+
     'El recibo en PDF se lo comparto en el próximo mensaje. Muchas gracias por confiar en nosotros.\n\nQuedo al pendiente 🏁';
@@ -6615,7 +6685,7 @@ function renderHomeCitas(){
 function getSeguimientos(){
   var now=Date.now(),D=86400000,out=[];
   DB.ordenes.forEach(function(o){
-    if(o.estado==='abierta'||!o.tel||!waNum(o.tel))return;
+    if(o.estado==='abierta'||o.devuelta||!o.tel||!waNum(o.tel))return;
     var age=now-new Date(o.fecha).getTime();
     if(!o.segFu&&age>=3*D&&age<=30*D)out.push({type:'fu',o:o});
     else if(o.segFu&&!o.segRev&&(DB.settings.reviewLink||'').trim()&&age<=60*D)out.push({type:'rev',o:o});
@@ -6692,10 +6762,16 @@ function renderKPIs(){
   // ya había dado $100 de $223 seguía saliendo debiendo $223 aquí mientras el home y el cierre de
   // caja decían $123. Mismo bug que se arregló en el home el 27-jul; esta pantalla se quedó fuera.
   var pend=porCobrarTotal(ords);
-  var totDesc=0,totCort=0,nCort=0,totGar=0,nGar=0;
+  var totDesc=0,totCort=0,nCort=0,totGar=0,nGar=0,totDev=0,nDev=0;
   o90.forEach(function(o){totDesc+=(o.descValor||0);
     if(o.cortesia){nCort++;totCort+=(o.cortesiaValor||0);}
-    if(o.garantia){nGar++;totGar+=(o.garantiaValor||0);}});
+    if(o.garantia){nGar++;totGar+=(o.garantiaValor||0);}
+    });
+  // (Codex 13-dic #15/#16) devoluciones: por la FECHA en que se devolvió y con lo que dice el libro de pagos
+  DB.ordenes.forEach(function(o){
+    if(!o.devuelta)return;var tuvo=false;
+    (o.pagos||[]).forEach(function(p){if(p&&p.devolucion&&p.monto<0&&new Date(p.ts).getTime()>=d90){totDev+=-p.monto;tuvo=true;}});
+    if(tuvo)nDev++;});
   // ingresos por semana — 8 ventanas de 7 días terminando hoy
   var weeks=[],i;
   for(i=7;i>=0;i--){
@@ -6748,6 +6824,11 @@ function renderKPIs(){
       '<div style="flex:1;text-align:center;background:var(--gray-50);border-radius:var(--r-sm);padding:7px"><div style="font-size:10px;color:var(--gray-400);font-weight:700">Costo cortesías</div><div style="font-size:15px;font-weight:700;color:var(--blue)">$'+totCort.toFixed(0)+'</div></div>'+
       '<div style="flex:1;text-align:center;background:var(--gray-50);border-radius:var(--r-sm);padding:7px"><div style="font-size:10px;color:var(--gray-400);font-weight:700">🛡 Garantías</div><div style="font-size:15px;font-weight:700;color:var(--green)">'+nGar+(totGar?' · $'+totGar.toFixed(0):'')+'</div></div>'+
     '</div><div style="font-size:10px;color:var(--gray-400);margin-top:6px">Lo que el taller dejó de cobrar — vigílalo para que las promos y disculpas no se coman la ganancia. Las garantías van aparte: esas son costo de calidad, y muchas veces el suplidor te repone la pieza.</div></div></div>'+
+    // Devoluciones: dinero que entró y SALIÓ porque el cliente no quedó bien. No es regalo: va en su propia tarjeta.
+    '<div class="card"><div class="ch"><i class="ti ti-arrow-back-up"></i> Devoluciones (90 días)</div><div class="cb"><div style="display:flex;gap:8px">'+
+      '<div style="flex:1;text-align:center;background:var(--gray-50);border-radius:var(--r-sm);padding:7px"><div style="font-size:10px;color:var(--gray-400);font-weight:700">Órdenes devueltas</div><div style="font-size:15px;font-weight:700;color:var(--red)">'+nDev+'</div></div>'+
+      '<div style="flex:1;text-align:center;background:var(--gray-50);border-radius:var(--r-sm);padding:7px"><div style="font-size:10px;color:var(--gray-400);font-weight:700">Dinero devuelto</div><div style="font-size:15px;font-weight:700;color:var(--red)">$'+totDev.toFixed(2)+'</div></div>'+
+    '</div><div style="font-size:10px;color:var(--gray-400);margin-top:6px">Clientes a los que se les devolvió el dinero porque el trabajo no quedó bien. Cada una tiene su motivo en la orden.</div></div></div>'+
     '</div>';
 }
 
@@ -7154,6 +7235,7 @@ function _b64e(s){return btoa(unescape(encodeURIComponent(s)));}
 function _b64d(s){return decodeURIComponent(escape(atob(s)));}
 function shareStatus(roId){
   var o=DB.ordenes.find(function(x){return x.id===roId;});if(!o)return;
+  if(o.devuelta){alert('Esta orden fue DEVUELTA: no tiene presupuesto que enseñar al cliente.');return;}
   var g=(DB.garage||[]).find(function(x){return x.roId===roId;});
   var step=g?({working:2,ready:3,entregado:4}[g.estado]||2):(o.estado==='pagado'?4:o.estado==='pendiente'?3:2);
   var s=DB.settings||{};
@@ -8092,6 +8174,7 @@ function recalcROTotal(o){
 }
 function apruebaDen(roId,di){
   var o=DB.ordenes.find(function(x){return x.id===roId;});if(!o)return;
+  if(o.devuelta){alert('Esta orden fue DEVUELTA al cliente: si vuelve, abre una orden nueva.');return;}
   var d=(o.denegados||[])[di];if(!d)return;
   if(!confirm('¿El cliente aprobó "'+d.nombre+'" ($'+(d.precio||0).toFixed(2)+')?\n\nSe mueve a servicios y el total se recalcula.'))return;
   conFacturaEditable(roId,'mover “'+d.nombre+'” a servicios',function(o){
@@ -8115,7 +8198,7 @@ function apruebaDen(roId,di){
 // ============ CONTABLE: IVU + export CSV ============
 function buildContableCSV(ym){
   var p=ym.split('-'),y=+p[0],m=+p[1];
-  var esc=function(v){v=String(v==null?'':v);return /[",\n;]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+  var esc=function(v){v=String(v==null?'':v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return /[",\n;]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
   // Cortesia y Garantia van en COLUMNAS SEPARADAS: el contable no las trata igual (una es
   // buena voluntad, la otra costo de calidad, y la de garantia muchas veces la repone el suplidor).
   var rows=['ORDENES '+ym,'Fecha,Orden,Cliente,Estado,Pago,Tecnico,Asesor,Subtotal,IVU,Total,Descuento,Cortesia,Garantia'];
@@ -8127,9 +8210,20 @@ function buildContableCSV(ym){
     // mete a la planilla dinero que Hacienda no recibio.
     var tot=o.total||0,sub=o.sinIVU?tot:tot/1.115,ivu=tot-sub;tS+=sub;tI+=ivu;tT+=tot;
     var dv=o.descValor||0,cv=o.cortesia?(o.cortesiaValor||0):0,gv=o.garantia?(o.garantiaValor||0):0;tD+=dv;tC+=cv;tW+=gv;
-    rows.push([d.toLocaleDateString('es-PR'),o.id,esc(o.cliente),o.estado,esc(o.pago||''),esc(tecName(o.tecnico)),esc(aseName(o.asesor)),sub.toFixed(2),ivu.toFixed(2),tot.toFixed(2),dv.toFixed(2),cv?esc(cv.toFixed(2)+' ('+(o.cortesiaMotivo||'')+')'):'',gv?esc(gv.toFixed(2)+' ('+(o.garantiaMotivo||'')+(o.garantiaRO?' / '+o.garantiaRO:'')+')'):''].join(','));
+    rows.push([d.toLocaleDateString('es-PR'),o.id,esc(o.cliente),(o.devuelta?'devuelta':o.estado),esc(o.pago||''),esc(tecName(o.tecnico)),esc(aseName(o.asesor)),sub.toFixed(2),ivu.toFixed(2),tot.toFixed(2),dv.toFixed(2),cv?esc(cv.toFixed(2)+' ('+(o.cortesiaMotivo||'')+')'):'',gv?esc(gv.toFixed(2)+' ('+(o.garantiaMotivo||'')+(o.garantiaRO?' / '+o.garantiaRO:'')+')'):''].join(','));
   });
   rows.push(',,,,,,TOTAL,'+tS.toFixed(2)+','+tI.toFixed(2)+','+tT.toFixed(2)+','+tD.toFixed(2)+','+tC.toFixed(2)+','+tW.toFixed(2));
+  // DEVOLUCIONES aparte (13-dic): dinero devuelto al cliente, con fecha de la devolucion, metodo y motivo.
+  // un renglon por cada salida de dinero del libro, con SU fecha, metodo y motivo (Codex 2a #8)
+  var devRows=[],tDv=0;
+  DB.ordenes.forEach(function(o){if(!o.devuelta)return;
+    (o.pagos||[]).forEach(function(p){if(!p||!p.devolucion||!(p.monto<0))return;var d=new Date(p.ts);if(d.getFullYear()!==y||d.getMonth()!==m-1)return;
+      tDv+=-p.monto;devRows.push([d.toLocaleDateString('es-PR'),o.id,esc(o.cliente),(-p.monto).toFixed(2),esc(p.metodo||''),esc(String(p.motivo||'').replace(/^DEVOLUCIÓN: /,''))].join(','));});});
+  if(devRows.length){
+    rows.push('');rows.push('DEVOLUCIONES '+ym);rows.push('Fecha,Orden,Cliente,Monto,Metodo,Motivo');
+    devRows.forEach(function(r){rows.push(r);});
+    rows.push(',,TOTAL,'+tDv.toFixed(2));
+  }
   rows.push('');rows.push('GASTOS '+ym);rows.push('Fecha,Descripcion,Categoria,Monto');
   var tG=0;
   (DB.gastos||[]).forEach(function(g){
