@@ -76,7 +76,11 @@ const yes = (n, got, d) => (got ? ok(n, d) : no(n, d !== undefined ? d : got));
   is('IVU Jose', tot.ivu, 81.58);
   is('total Jose', tot.total, 790.93);
   yes('la pantalla ensena $790.93', (await page.textContent('#est-tots')).includes('$790.93'));
-  yes('la pantalla ensena el diagnostico acreditado', (await page.textContent('#est-tots')).includes('se acredita'));
+  const tt = await page.textContent('#est-tots');
+  yes('la pantalla resta el diagnostico pagado', tt.includes('Diagnóstico ya pagado-$60.00') && tt.includes('Queda por pagar$730.93') && tt.includes('Total estimado$790.93'), tt);
+  is('etiqueta normal y con diagnostico mayor que el total', await page.evaluate(() => [80, 500].map(d => { var e = { diag: d, items: [{ labor: 300, parts: [] }] }; return estDiagLbl(e, estTotales(e)); })), ['Diagnóstico ya pagado', 'Diagnóstico acreditado (pagó $500.00)']);
+  is('credito: normal / mayor que el total / sin diagnostico / negativo', await page.evaluate(() => [80, 500, 0, -5].map(d => { var t = estTotales({ diag: d, items: [{ labor: 300, parts: [] }] }); return [t.total, t.cred, t.queda]; })),
+    [[334.5, 80, 254.5], [334.5, 334.5, 0], [334.5, 0, 334.5], [334.5, 0, 334.5]]);
 
   // ---------- 4. EDITAR POR LA PANTALLA RECALCULA AL MOMENTO ----------
   await page.locator('#est-body input[type=number]').nth(0).fill('40');   // mano de obra del trabajo 1
@@ -121,6 +125,13 @@ const yes = (n, got, d) => (got ? ok(n, d) : no(n, d !== undefined ? d : got));
   is('abrir el asistente NO marca convertido (la orden aun no existe)', ro.estado, 'abierto');
   is('sin roId mientras la orden no exista', ro.roId, null);
   is('todavia no se guarda una orden (nace al terminar el asistente)', ro.ords, 1);
+  // (25-dic) el diagnostico pagado se RESTA en la orden, en todas las pantallas
+  const dg = await page.evaluate(() => { var m = dineroRO(RO), t = estTotales({ diag: 60, items: EST ? EST.items : DB.estimados[0].items.filter(i => i.ok !== false) });
+    return { pag: RO.diagPagado, tot: m.total, queda: t.queda, cuadra: Math.round((m.sub - m.descAmt - m.diagAmt + m.ivu) * 100) / 100, abon: RO.abonado || 0 }; });
+  is('la orden lleva los $60', dg.pag, 60);
+  is('total de la orden = Queda por pagar del estimado', dg.tot, dg.queda);
+  is('subtotal - diagnostico + IVU = total', dg.cuadra, dg.tot);
+  is('no se apunta como pago de esta orden', dg.abon, 0);
   yes('el diagnostico pagado queda anotado en la orden', await page.evaluate(() => /Diagnóstico de \$60\.00 ya pagado/.test(RO.techNotes || '')));
   // salirse del asistente sin guardar: el estimado sigue pendiente
   await page.evaluate(() => go('home'));
@@ -132,6 +143,8 @@ const yes = (n, got, d) => (got ? ok(n, d) : no(n, d !== undefined ? d : got));
   is('guardar la orden marca el estimado convertido', fin.estado, 'convertido');
   yes('roId = el numero FINAL de la orden guardada', !!fin.roId && fin.roId === fin.ordId, fin);
   is('se guardo una sola orden nueva', fin.n, 2);
+  const seg = await page.evaluate(() => { var e = DB.estimados[0]; e.estado = 'abierto'; estConvertir(e.id); var d = RO.diagPagado; go('home'); e.estado = 'convertido'; saveDB(); return d; });
+  is('convertir el mismo estimado otra vez no resta el diagnostico dos veces', seg, 0);
 
   // ---------- 8. LISTA: PENDIENTES / CERRADOS ----------
   await page.evaluate(() => { _estFiltro = 'abiertos'; EST = null; go('estimados'); });

@@ -516,7 +516,7 @@ textarea{resize:vertical;min-height:52px;line-height:1.5}
 /* VERSIÓN VISIBLE — tiene que cuadrar con `CACHE_V` en sw.js (lo vigila test/version.js).
    Sin esto, la única forma de saber si el iPad ya cogió el código nuevo era adivinar: recargaba
    dos veces y se quedaba con la duda de si habia agarrado. Ahora Ajustes se lo dice de frente. */
-var APP_V='v60';
+var APP_V='v61';
 var MESES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 var DB={ordenes:[],clientes:[],garage:[],gastos:[],suplidores:[],ordenesS:[],inventario:[],serviceParts:{},citas:[],svcsCustom:[],catsCustom:[],tecnicos:[],tecCounter:0,jobsCustom:[],promos:[],roCounter:0,settings:{laborRate:103,shopName:'',shopPhone:'',shopAddress:''}};
 /* (24-nov) Marca del taller: un taller nuevo arranca SIN nombre (antes heredaba 'Pit Stop'). Todo texto
@@ -1556,10 +1556,22 @@ function loadDB(){
   _lastGood=censo(DB);
   _revEscrita=(typeof DB._rev==='number')?DB._rev:0;_verAjustes();   // lo que este contexto ya conoce del disco
 }
-// Quita de `ordenes` lo que ya está en la papelera (la papelera manda).
+// Quita de `ordenes` lo que ya está en la papelera (la papelera manda), menos lo que se RESTAURÓ después de
+// borrarse: ahí sobra la copia de la papelera, que viene de un equipo que no se había enterado.
 function reconciliarPapelera(){
   try{
     if(!(DB.papelera||[]).length||!(DB.ordenes||[]).length)return 0;
+    var rest={};DB.ordenes.forEach(function(o){if(o&&o.id&&o._restAt)rest[o.id]=o._restAt;});
+    DB.papelera=DB.papelera.filter(function(p){
+      if(!(p&&p.id&&rest[p.id]&&rest[p.id]>(p._delAt||'')))return true;
+      // Antes de soltar la copia se une con la activa (misma regla que mergeDB): puede traer un cobro o una
+      // edición hechos en el otro equipo antes de borrarla.
+      var i=DB.ordenes.findIndex(function(o){return o&&o.id===p.id;}),o=DB.ordenes[i];
+      var c=JSON.parse(JSON.stringify(p));delete c._delAt;delete c._delBy;delete c._delMotivo;delete c._garage;
+      var gana=(c._editedAt||'')>(o._editedAt||'')?c:o,u=unirAppendOnly(gana,gana===c?o:c);
+      u._restAt=o._restAt;DB.ordenes[i]=u;
+      return false;
+    });
     var pap={};DB.papelera.forEach(function(p){if(p&&p.id)pap[p.id]=p;});
     var antes=DB.ordenes.length;
     DB.ordenes=DB.ordenes.filter(function(o){return !(o&&o.id&&pap[o.id]);});
@@ -1991,19 +2003,37 @@ var SB_KEY='sb_publishable_RLIGlQ1gsNrh8tsB_ihWNA_8PazIEW2'; // clave pública (
 var _sb=null,_sbChan=null,_sbChanA=null,_sbChanT=null,_syncTimer=null,_syncBusy=false,_syncOn=false,_syncApplying=false,_lastPushRev=0,_lastPullAt=0,_lastSyncErr='';
 function deviceLabel(){var d=localStorage.getItem('sf_device');if(!d){d='disp-'+Math.random().toString(36).slice(2,6);try{localStorage.setItem('sf_device',d);}catch(e){}}return d;}
 function sbReady(){if(_sb)return _sb;if(typeof supabase==='undefined'||!supabase.createClient)return null;_sb=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,storageKey:'sf_auth'}});return _sb;}
-function saveLocalOnly(){try{localStorage.setItem('sf_v1',JSON.stringify(DB));}catch(e){}}
+function saveLocalOnly(){try{localStorage.setItem('sf_v1',JSON.stringify(DB));return true;}catch(e){return false;}}
 /* Aplica lo que vino de la nube. ÚNICO sitio donde entra data remota, para que nunca se olvide
    ninguno de los tres pasos: unir, reconciliar la papelera y refrescar el censo. Si el censo no se
    refresca, el guard compara el próximo guardado contra un conteo viejo y bloquea trabajo bueno. */
+/* Los ajustes se unen llave por llave: lo que se cambió AQUÍ desde la última sincronización se queda;
+   lo demás viene de la nube. Sin esto, unir por un choque devolvía el ajuste recién cambiado. */
+var _ajustesBase=null;
+function ajustesNube(){var a=JSON.parse(JSON.stringify(DB.settings||{}));delete a.aiKey;delete a.backup;return a;}
+function ajustesCambiados(){
+  if(_ajustesBase===null)return {};
+  var b=JSON.parse(_ajustesBase),a=ajustesNube(),r={};
+  Object.keys(a).forEach(function(k){if(JSON.stringify(a[k])!==JSON.stringify(b[k]))r[k]=a[k];});
+  Object.keys(b).forEach(function(k){if(!(k in a))r[k]=undefined;});   // borrado aquí: que no resucite
+  return r;
+}
 function aplicarRemoto(remota,rev){
   _syncApplying=true;
-  var antes=censo(DB).n;
+  var antes;
+  try{
+  if(!DB._demo)reconciliarDisco();   // otra pestaña pudo guardar algo que esta no conoce
+  antes=censo(DB).n;var mios=ajustesCambiados();
   DB=mergeDB(DB,remota||{});
+  _ajustesBase=JSON.stringify(ajustesNube());
+  Object.keys(mios).forEach(function(k){if(mios[k]===undefined)delete DB.settings[k];else DB.settings[k]=mios[k];});
   reconciliarPapelera();
   _lastPushRev=rev||0;
-  saveLocalOnly();
+  DB._rev=(typeof DB._rev==='number'?DB._rev:0)+1;   // que la otra pestaña sepa que el disco cambió
+  if(saveLocalOnly()){_revEscrita=DB._rev;_verAjustes();}
+  else DB._rev--;   // disco lleno: no se escribió, así que no se marca como escrito
   _lastGood=censo(DB);
-  _syncApplying=false;
+  }finally{_syncApplying=false;}   // si algo revienta, que no se quede trancada
   if(_lastGood.n!==antes)bita('sync-bajada','',antes+' → '+_lastGood.n+' órdenes desde la nube');
   if(_ultimosConflictos.length){
     bita('conflicto-resuelto','',_ultimosConflictos.slice(0,6).join(' · '));
@@ -2154,7 +2184,8 @@ async function syncPush(){
   // 🛡️ GUARD anti-borrón (mismo criterio que el respaldo GitHub): un equipo VACÍO nunca pisa una
   // nube CON órdenes. Sin esto, abrir la app en un aparato limpio borra el taller de los demás.
   if(((DB.ordenes||[]).length)===0){
-    var chk=await c.from('shops').select('data').eq('owner',sess.user.id).maybeSingle();
+    var chk;try{chk=await c.from('shops').select('data').eq('owner',sess.user.id).maybeSingle();}
+    catch(e){_syncBusy=false;_lastSyncErr=e.message||String(e);updSyncStatus('error');return;}   // sin señal: que no se quede trancada
     var remN=0;try{remN=((chk&&chk.data&&chk.data.data&&chk.data.data.ordenes)||[]).length;}catch(e){}
     if(remN>0){
       _syncBusy=false;_lastSyncErr='⛔ equipo vacío — usa Restaurar, no subir';updSyncStatus('error');
@@ -2162,12 +2193,24 @@ async function syncPush(){
       return;
     }
   }
-  var rev=_lastPushRev+1;
-  var res=await c.from('shops').update({data:cloudDataPayload(),rev:rev,updated_by:deviceLabel(),name:(DB.settings&&DB.settings.shopName)||'Taller'}).eq('owner',sess.user.id).select('rev');
+  /* Solo se sube si la nube sigue como la vimos (rev igual). Si otro equipo guardó primero, se une lo suyo
+     con lo de aquí y se reintenta: antes el último en guardar borraba lo del otro sin avisar. */
+  var error=null,subio=false;
+  try{
+    for(var i=0;i<5&&!subio;i++){
+      var base=_lastPushRev,ajustes=JSON.stringify(ajustesNube());
+      var res=await c.from('shops').update({data:cloudDataPayload(),rev:base+1,updated_by:deviceLabel(),name:(DB.settings&&DB.settings.shopName)||'Taller'}).eq('owner',sess.user.id).eq('rev',base).select('rev');
+      if(res.error){error=res.error;break;}
+      if(res.data&&res.data.length){if(_lastPushRev<=base+1){_lastPushRev=base+1;_ajustesBase=ajustes;}subio=true;break;}   // si ya llegó algo más nuevo, manda eso
+      var q=await c.from('shops').select('data,rev').eq('owner',sess.user.id).maybeSingle();
+      if(q.error){error=q.error;break;}
+      if(!q.data){await syncPull();subio=true;break;}   // no había fila → créala
+      aplicarRemoto(q.data.data||{},q.data.rev||0);
+    }
+  }catch(e){error=e;}
   _syncBusy=false;
-  if(res.error){updSyncStatus('error');return;}
-  if(!res.data||!res.data.length){await syncPull();} // no había fila → créala
-  else _lastPushRev=rev;
+  if(error||!subio){_lastSyncErr=error?(error.message||String(error)):'otro equipo está guardando a la vez';updSyncStatus('error');if(!error)scheduleSyncPush();return;}
+  _lastSyncErr='';
   updSyncStatus('ok');
   try{tecPublicar();}catch(e){}   // lo que cambió en una orden asignada le llega al técnico
 }
@@ -2464,8 +2507,12 @@ function estItemTot(it){
 function estTotales(e){
   var sub=0;(e.items||[]).forEach(function(it){sub+=estItemTot(it).total;});
   sub=estR2(sub);var ivu=e.sinIVU?0:estR2(sub*0.115);
-  return {sub:sub,ivu:ivu,total:estR2(sub+ivu)};
+  var total=estR2(sub+ivu);
+  // (25-dic) Lo que el cliente ya pago de diagnostico se resta de lo que falta por pagar. El total no cambia.
+  var cred=estR2(Math.min(Math.max(0,estNum(e.diag)),total));
+  return {sub:sub,ivu:ivu,total:total,cred:cred,queda:estR2(total-cred)};
 }
+function estDiagLbl(e,t){var d=estR2(estNum(e.diag));return d>t.cred?'Diagnóstico acreditado (pagó $'+d.toFixed(2)+')':'Diagnóstico ya pagado';}
 function estLista(){return (DB.estimados||[]).filter(function(e){return e&&e.id;});}
 var _estSeq=0;
 function estNuevoId(){_estSeq=(_estSeq+1)%1296;return 'EST-'+Date.now().toString(36).toUpperCase()+('0'+_estSeq.toString(36)).slice(-2).toUpperCase()+Math.random().toString(36).slice(2,6).toUpperCase();}
@@ -2509,9 +2556,10 @@ function estPintarTotales(){
   (EST.items||[]).forEach(function(it,i){var el=document.getElementById('est-it-tot-'+i);if(el)el.textContent='$'+estItemTot(it).total.toFixed(2);});
   var t=estTotales(EST),el=document.getElementById('est-tots');
   if(el)el.innerHTML='<div class="er"><span>Subtotal</span><b>$'+t.sub.toFixed(2)+'</b></div>'+
-    (estNum(EST.diag)>0?'<div class="er"><span>Diagnóstico $'+estNum(EST.diag).toFixed(2)+' (se acredita al aprobar)</span><b>$0.00</b></div>':'')+
     '<div class="er"><span>IVU 11.5%</span><b>$'+t.ivu.toFixed(2)+'</b></div>'+
-    '<div class="er" style="font-size:16px"><span><b>Total estimado</b></span><b>$'+t.total.toFixed(2)+'</b></div>';
+    '<div class="er" style="font-size:16px"><span><b>Total estimado</b></span><b>$'+t.total.toFixed(2)+'</b></div>'+
+    (t.cred>0?'<div class="er"><span>'+estDiagLbl(EST,t)+'</span><b>-$'+t.cred.toFixed(2)+'</b></div>'+
+    '<div class="er" style="font-size:16px"><span><b>Queda por pagar</b></span><b>$'+t.queda.toFixed(2)+'</b></div>':'');
 }
 function estEstadoBadge(e){
   if(e.estado==='convertido')return '<span class="badge bg">Orden abierta</span>';
@@ -2576,7 +2624,7 @@ function renderEstimados(){
   if(!cerrado)h+='<button class="btn full" onclick="estAgregarItem()" style="margin-bottom:12px"><i class="ti ti-plus"></i> Agregar trabajo</button>';
   h+='<div class="card"><div class="ch"><span><i class="ti ti-calculator"></i> Total</span></div><div class="cb">'+
     '<div class="fr"><div class="fg"><div class="fl">Diagnóstico pagado ($)</div><input'+dis+' type="number" step="0.01" inputmode="decimal" value="'+E_(e.diag||'')+'" oninput="estSet(\'diag\',this.value)" placeholder="0"></div>'+
-    '<div class="fg"><div class="fl">&nbsp;</div><div style="font-size:11px;color:var(--gray-400)">Se acredita al aprobar el trabajo y sale así en el PDF.</div></div></div>'+
+    '<div class="fg"><div class="fl">&nbsp;</div><div style="font-size:11px;color:var(--gray-400)">Se resta de lo que queda por pagar y sale así en el PDF.</div></div></div>'+
     '<div id="est-tots"></div></div></div>';
   h+='<button class="btn p full" onclick="estPDF(\''+estQ(e.id)+'\')" style="padding:13px;margin-bottom:8px"><i class="ti ti-file-type-pdf"></i> PDF para el cliente</button>';
   if(!cerrado){
@@ -2602,7 +2650,12 @@ function estConvertir(id){
   var ok=(e.items||[]).filter(function(it){return it.ok!==false&&(it.n||estItemTot(it).total>0);});
   if(!ok.length){alert('Marca con ✓ al menos un trabajo aprobado.');return;}
   if(!confirm('Abrir una orden nueva con '+ok.length+' trabajo(s) aprobado(s) por $'+ok.reduce(function(s,it){return s+estItemTot(it).total;},0).toFixed(2)+' + IVU.\n\nEl estimado se marca como "Orden abierta" cuando guardes la orden.'))return;
-  _estPrefill={estId:e.id,num:e.num,diag:estNum(e.diag),cliente:e.cliente||'',tel:e.tel||'',vehiculo:JSON.parse(JSON.stringify(e.vehiculo||{})),
+  // El diagnóstico se acredita UNA vez: si otra orden de este estimado ya lo restó, esta no.
+  // Si no cupo completo (trabajo más barato que el diagnóstico), lo que sobró pasa a la próxima.
+  var dgE=estR2(estNum(e.diag)),dgU=estR2((DB.ordenes||[]).reduce(function(s,o){return o&&o.estimadoId===e.id?s+diagUsado(o):s;},0));
+  var dgQ=estR2(Math.max(0,dgE-dgU));
+  if(dgE>0&&dgU>0)alert('Del diagnóstico de $'+dgE.toFixed(2)+' ya se restaron $'+dgU.toFixed(2)+' en otra orden de este estimado. En esta se restan $'+dgQ.toFixed(2)+'.');
+  _estPrefill={estId:e.id,num:e.num,diag:dgQ,cliente:e.cliente||'',tel:e.tel||'',vehiculo:JSON.parse(JSON.stringify(e.vehiculo||{})),
     queja:(e.hallazgo||'').trim(),items:JSON.parse(JSON.stringify(ok))};
   EST=null;go('ro');
 }
@@ -2611,7 +2664,7 @@ function applyEstPrefill(){
   RO.cliente=p.cliente;RO.tel=p.tel;
   RO.vehiculo.year=p.vehiculo.year||'';RO.vehiculo.make=p.vehiculo.make||'';RO.vehiculo.model=p.vehiculo.model||'';
   RO.vehiculo.vin=p.vehiculo.vin||'';RO.vehiculo.odoIn=p.vehiculo.odo||'';
-  RO.queja=p.queja;RO.estimadoId=p.estId;
+  RO.queja=p.queja;RO.estimadoId=p.estId;RO.diagPagado=estR2(p.diag);
   var t0=Date.now();
   RO.servicios=p.items.map(function(it,k){
     var lab=estR2(estNum(it.labor));
@@ -2619,7 +2672,7 @@ function applyEstPrefill(){
       parts:(it.parts||[]).filter(function(pz){return pz.name||estNum(pz.precio)>0;}).map(function(pz){
         return {qty:Math.max(1,Math.round(estNum(pz.qty)||1)),cost:0,date:localDateStr(),name:pz.name||'Pieza',partNum:'',receipt:'',supplier:'',sellPrice:estR2(estNum(pz.precio)),warrantyMonths:0};})};
   });
-  if(p.diag>0)RO.techNotes=((RO.techNotes||'')+'\nDiagnóstico de $'+p.diag.toFixed(2)+' ya pagado: se acreditó en el estimado (no se cobra de nuevo).').trim();
+  if(p.diag>0)RO.techNotes=((RO.techNotes||'')+'\nDiagnóstico de $'+p.diag.toFixed(2)+' ya pagado: se resta del total de esta orden.').trim();
 }
 // La orden ya EXISTE (la llama upsertRO): recien ahora el estimado pasa a "Orden abierta".
 function estMarcarConvertido(o){
@@ -2672,15 +2725,16 @@ function estPDF(id){
     if(nota.length){doc.setFontSize(8);doc.setTextColor(102,102,102);doc.text(nota,cX[0],yy-0.6);yy+=nota.length*3.8;}
     y=yy+1.5;doc.setDrawColor(226,226,226);doc.line(M,y,W-M,y);y+=5;
   });
-  nuevaPag(30);
+  nuevaPag(t.cred>0?46:30);
   function fila(lbl,val,bold){doc.setFont(undefined,bold?'bold':'normal');doc.setFontSize(bold?12:9.5);doc.setTextColor(bold?17:68,bold?17:68,bold?17:68);doc.text(lbl,cX[2]-6,y,{align:'right'});doc.text(val,cX[3],y,{align:'right'});y+=bold?0:5.5;}
   fila('Subtotal','$'+t.sub.toFixed(2));
-  if(estNum(e.diag)>0)fila('Diagnóstico ($'+estNum(e.diag).toFixed(2)+', se acredita al aprobar el trabajo)','$0.00');
   fila('IVU 11.5%','$'+t.ivu.toFixed(2));
   doc.setDrawColor(17,17,17);doc.setLineWidth(0.5);doc.line(M,y-2,W-M,y-2);doc.setLineWidth(0.2);y+=4;
-  fila('Total estimado','$'+t.total.toFixed(2),true);y+=9;
+  fila('Total estimado','$'+t.total.toFixed(2),true);
+  if(t.cred>0){y+=7;fila(estDiagLbl(e,t),'-$'+t.cred.toFixed(2));y+=1.5;fila('Queda por pagar','$'+t.queda.toFixed(2),true);}
+  y+=9;
   var notas=['Es un estimado. El precio de las piezas puede variar según la disponibilidad en la tienda; si cambia, se le avisa antes de proceder.',
-    'Puede aprobar todos los trabajos o solo algunos.'+(estNum(e.diag)>0?' Si no aprueba ninguno, el diagnóstico es $'+estNum(e.diag).toFixed(2)+'.':''),
+    'Puede aprobar todos los trabajos o solo algunos.'+(estNum(e.diag)>0?' Si no aprueba ninguno, no debe nada más: el diagnóstico de $'+estNum(e.diag).toFixed(2)+' ya está pagado.':''),
     'Garantía en piezas suplidas por el taller: 30 días o 1,000 millas, lo que ocurra primero, en la pieza y la mano de obra, más la garantía del fabricante de la pieza.'];
   if((e.notas||'').trim())notas.unshift(e.notas.trim());
   doc.setDrawColor(221,221,221);doc.line(M,y-4,W-M,y-4);
@@ -2956,7 +3010,7 @@ function buildPane(id){
 
   if(id==='denegados')return '<div class="tb2"><i class="ti ti-alert-triangle" style="font-size:18px;flex-shrink:0"></i><span>Ítems en ROJO de la inspección aparecen aquí automáticamente.</span></div><div id="den-auto"></div><div class="card"><div class="ch">Agregar denegado</div><div class="cb"><div class="fr fr1"><div class="fg"><div class="fl">Servicio rechazado</div><input id="den-n" placeholder="Ej: Cambio de frenos traseros"></div></div><div class="fr"><div class="fg"><div class="fl">Precio estimado</div><input id="den-p" type="number" placeholder="0.00" step="0.01"></div><div class="fg"><div class="fl">Urgencia</div><select id="den-u"><option value="recomendado">Recomendado</option><option value="importante">Importante</option><option value="urgente">Urgente</option></select></div></div><div class="fr fr1"><div class="fg"><div class="fl">Nota técnica</div><textarea id="den-nota" placeholder="Ej: Pastillas al 10%, riesgo de seguridad..."></textarea></div></div><button class="btn a full" onclick="addDen()" style="margin-top:6px"><i class="ti ti-plus"></i> Registrar denegado</button></div></div><div id="den-list"></div><div id="den-sig-w" style="display:none"><div class="card"><div class="ch">Firma — reconocimiento denegados</div><div class="cb"><div style="font-size:12px;color:var(--gray-400);margin-bottom:8px">El cliente reconoce haber sido informado y decide no autorizar estos servicios.</div><canvas id="sig-den" class="sig-pad" width="600" height="230"></canvas><div style="display:flex;gap:8px;margin-top:6px"><button class="btn sm" onclick="clearSig(\'sig-den\',\'sigDen\')"><i class="ti ti-eraser"></i> Borrar</button><span id="st-sigDen" style="font-size:11px;color:var(--gray-400)">Sin firma</span></div></div></div></div>';
 
-  if(id==='estimado')return '<div class="card"><div class="ch"><i class="ti ti-receipt"></i> Resumen</div><div class="cb"><div id="est-cli" style="background:var(--gray-50);border-radius:var(--r-sm);padding:10px;margin-bottom:10px;font-size:12px"></div><div id="est-items"></div><div id="est-breakdown" style="margin:6px 0;padding:6px 0;border-top:1px solid var(--gray-100)"></div><div class="er"><span style="font-weight:700">Subtotal</span><span id="est-sub" style="font-weight:700">$0.00</span></div><div class="er" id="est-desc-row"><span>Descuento</span><span style="display:flex;align-items:center;gap:4px"><input id="est-desc" type="number" min="0" value="0" style="width:60px;text-align:right;font-size:12px" oninput="RO.descuento=parseFloat(this.value)||0;calcEst()"><select id="est-desc-t" style="width:auto;font-size:12px;padding:4px 6px" onchange="RO.descTipo=this.value;calcEst()"><option value="%">%</option><option value="$">$</option></select></span></div><div class="fr1" id="est-desc-m-row" style="display:none;margin:2px 0 6px"><div class="fg"><input id="est-desc-m" placeholder="Motivo del descuento (ej: cliente frecuente)" style="font-size:11px" oninput="RO.descMotivo=this.value"></div></div><div class="er"><span>IVU (11.5%)</span><span id="est-ivu">$0.00</span></div><div class="tot-bar"><span>Total</span><span id="est-tot">$0.00</span></div><div id="est-final-row" style="margin-top:10px;background:var(--blue-light);border:1.5px dashed var(--blue);border-radius:var(--r-md);padding:10px 12px"><div class="fl" style="margin-bottom:4px;color:var(--blue);font-weight:800">🤝 Precio final acordado con el cliente (todo incluido)</div><div style="display:flex;align-items:center;gap:8px"><span style="font-size:16px;font-weight:800;color:var(--blue)">$</span><input id="est-final" type="number" step="0.01" min="0" placeholder="ej: 140.00" style="flex:1;font-size:15px;font-weight:700" oninput="RO.totalManual=this.value;calcEst()"><button class="btn sm" onclick="limpiarPrecioFinal()" title="Volver al cálculo normal"><i class="ti ti-x"></i></button></div><div id="est-final-aviso" style="font-size:10px;color:var(--gray-500);margin-top:5px">Déjalo vacío para que la app calcule el total normal (subtotal + IVU).</div></div><div style="margin-top:10px;background:var(--gray-50);border:1.5px dashed var(--gray-200);border-radius:var(--r-md);padding:10px 12px"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:700"><input type="checkbox" id="est-cort" style="width:auto" onchange="setCortesiaRO(this.checked)"> 🤝 Cortesía del taller — el taller asume el costo (cliente paga $0)</label><div id="est-cort-m-row" style="display:none;margin-top:8px"><input id="est-cort-m" placeholder="Motivo (obligatorio — ej: disculpa por demora en la entrega)" style="font-size:11px" oninput="RO.cortesiaMotivo=this.value"><div style="font-size:10px;color:var(--gray-400);margin-top:4px">Queda registrado como cortesía en KPIs y en el CSV del contable — no cuenta como ingreso.</div></div></div><div style="margin-top:8px;background:var(--green-light);border:1.5px dashed var(--green);border-radius:var(--r-md);padding:10px 12px"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:700"><input type="checkbox" id="est-gar" style="width:auto" onchange="setGarantiaRO(this.checked)"> 🛡 Trabajo por GARANTÍA — se cubre una pieza o un trabajo anterior (cliente paga $0)</label><div id="est-gar-m-row" style="display:none;margin-top:8px"><input id="est-gar-m" placeholder="¿Qué se cubre? (obligatorio — ej: batería Duralast, invoice ADV-789012)" style="font-size:11px" oninput="RO.garantiaMotivo=this.value"><div class="fl" style="margin:7px 0 3px">Orden original (la que se está cubriendo)</div><select id="est-gar-ro" style="font-size:11px" onchange="RO.garantiaRO=this.value"></select><div style="font-size:10px;color:var(--gray-400);margin-top:4px">Sale en la factura y en el link del cliente, va en columna aparte en el CSV del contable, y NO cuenta como cortesía ni como ingreso.</div></div></div><div id="est-den" style="margin-top:10px"></div></div></div><div class="card"><div class="ch">Pago</div><div class="cb"><div class="fr"><div class="fg"><div class="fl">Método</div><select id="est-pago" onchange="RO.pago=this.value"><option>ATH Móvil</option><option>Cash</option><option>Tarjeta (Visa/MC)</option><option>Zelle</option><option>Venmo</option><option>Crédito</option></select></div><div class="fg"><div class="fl">Estado</div><select id="est-estado" onchange="RO.estado=this.value"><option value="pendiente">Pendiente</option><option value="pagado">Pagado</option></select></div></div><div class="fr fr1" style="margin-top:4px"><div class="fg"><div class="fl">Próximo servicio</div><input id="est-next" type="date" onchange="RO.nextDate=this.value"></div></div></div></div>';
+  if(id==='estimado')return '<div class="card"><div class="ch"><i class="ti ti-receipt"></i> Resumen</div><div class="cb"><div id="est-cli" style="background:var(--gray-50);border-radius:var(--r-sm);padding:10px;margin-bottom:10px;font-size:12px"></div><div id="est-items"></div><div id="est-breakdown" style="margin:6px 0;padding:6px 0;border-top:1px solid var(--gray-100)"></div><div class="er"><span style="font-weight:700">Subtotal</span><span id="est-sub" style="font-weight:700">$0.00</span></div><div class="er" id="est-desc-row"><span>Descuento</span><span style="display:flex;align-items:center;gap:4px"><input id="est-desc" type="number" min="0" value="0" style="width:60px;text-align:right;font-size:12px" oninput="RO.descuento=parseFloat(this.value)||0;calcEst()"><select id="est-desc-t" style="width:auto;font-size:12px;padding:4px 6px" onchange="RO.descTipo=this.value;calcEst()"><option value="%">%</option><option value="$">$</option></select></span></div><div class="fr1" id="est-desc-m-row" style="display:none;margin:2px 0 6px"><div class="fg"><input id="est-desc-m" placeholder="Motivo del descuento (ej: cliente frecuente)" style="font-size:11px" oninput="RO.descMotivo=this.value"></div></div><div class="er"><span>Diagnóstico ya pagado ($)</span><span><input id="est-diag" type="number" min="0" step="0.01" inputmode="decimal" value="0" style="width:80px;text-align:right;font-size:12px" oninput="RO.diagPagado=Math.max(0,parseFloat(this.value)||0);calcEst()"></span></div><div class="er"><span>IVU (11.5%)</span><span id="est-ivu">$0.00</span></div><div class="tot-bar"><span>Total</span><span id="est-tot">$0.00</span></div><div id="est-final-row" style="margin-top:10px;background:var(--blue-light);border:1.5px dashed var(--blue);border-radius:var(--r-md);padding:10px 12px"><div class="fl" style="margin-bottom:4px;color:var(--blue);font-weight:800">🤝 Precio final acordado con el cliente (todo incluido)</div><div style="display:flex;align-items:center;gap:8px"><span style="font-size:16px;font-weight:800;color:var(--blue)">$</span><input id="est-final" type="number" step="0.01" min="0" placeholder="ej: 140.00" style="flex:1;font-size:15px;font-weight:700" oninput="RO.totalManual=this.value;calcEst()"><button class="btn sm" onclick="limpiarPrecioFinal()" title="Volver al cálculo normal"><i class="ti ti-x"></i></button></div><div id="est-final-aviso" style="font-size:10px;color:var(--gray-500);margin-top:5px">Déjalo vacío para que la app calcule el total normal (subtotal + IVU).</div></div><div style="margin-top:10px;background:var(--gray-50);border:1.5px dashed var(--gray-200);border-radius:var(--r-md);padding:10px 12px"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:700"><input type="checkbox" id="est-cort" style="width:auto" onchange="setCortesiaRO(this.checked)"> 🤝 Cortesía del taller — el taller asume el costo (cliente paga $0)</label><div id="est-cort-m-row" style="display:none;margin-top:8px"><input id="est-cort-m" placeholder="Motivo (obligatorio — ej: disculpa por demora en la entrega)" style="font-size:11px" oninput="RO.cortesiaMotivo=this.value"><div style="font-size:10px;color:var(--gray-400);margin-top:4px">Queda registrado como cortesía en KPIs y en el CSV del contable — no cuenta como ingreso.</div></div></div><div style="margin-top:8px;background:var(--green-light);border:1.5px dashed var(--green);border-radius:var(--r-md);padding:10px 12px"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:700"><input type="checkbox" id="est-gar" style="width:auto" onchange="setGarantiaRO(this.checked)"> 🛡 Trabajo por GARANTÍA — se cubre una pieza o un trabajo anterior (cliente paga $0)</label><div id="est-gar-m-row" style="display:none;margin-top:8px"><input id="est-gar-m" placeholder="¿Qué se cubre? (obligatorio — ej: batería Duralast, invoice ADV-789012)" style="font-size:11px" oninput="RO.garantiaMotivo=this.value"><div class="fl" style="margin:7px 0 3px">Orden original (la que se está cubriendo)</div><select id="est-gar-ro" style="font-size:11px" onchange="RO.garantiaRO=this.value"></select><div style="font-size:10px;color:var(--gray-400);margin-top:4px">Sale en la factura y en el link del cliente, va en columna aparte en el CSV del contable, y NO cuenta como cortesía ni como ingreso.</div></div></div><div id="est-den" style="margin-top:10px"></div></div></div><div class="card"><div class="ch">Pago</div><div class="cb"><div class="fr"><div class="fg"><div class="fl">Método</div><select id="est-pago" onchange="RO.pago=this.value"><option>ATH Móvil</option><option>Cash</option><option>Tarjeta (Visa/MC)</option><option>Zelle</option><option>Venmo</option><option>Crédito</option></select></div><div class="fg"><div class="fl">Estado</div><select id="est-estado" onchange="RO.estado=this.value"><option value="pendiente">Pendiente</option><option value="pagado">Pagado</option></select></div></div><div class="fr fr1" style="margin-top:4px"><div class="fg"><div class="fl">Próximo servicio</div><input id="est-next" type="date" onchange="RO.nextDate=this.value"></div></div></div></div>';
 
   if(id==='cierre')return '<div class="card" id="cier-resumen-card"><div class="ch"><i class="ti ti-checklist"></i> Revisa la orden completa antes de cerrar</div><div class="cb" id="cier-resumen" style="padding:10px 12px"></div><div style="padding:0 12px 12px"><button class="btn full" style="min-height:44px" onclick="showROView()"><i class="ti ti-eye"></i> Verla en pantalla completa</button></div></div><div class="card"><div class="ch"><i class="ti ti-user-cog"></i> Técnico asignado</div><div class="cb">'+((DB.tecnicos||[]).length?'<select onchange="RO.tecnico=this.value">'+tecOptionsHTML(RO.tecnico)+'</select>':'<div style="font-size:12px;color:var(--gray-400)">Añade tu equipo en Ajustes ⚙️ → Técnicos del taller para asignar quién hizo el trabajo.</div>')+'</div></div>'+((DB.asesores||[]).length?'<div class="card"><div class="ch"><i class="ti ti-user-check"></i> Asesor de servicio</div><div class="cb"><select onchange="RO.asesor=this.value">'+aseOptionsHTML(RO.asesor)+'</select></div></div>':'')+'<div class="card"><div class="ch"><i class="ti ti-shield-check" style="color:var(--ink)"></i> Términos y condiciones</div><div class="cb"><div class="disc">'+discTexto().replace(/\n/g,'<br>')+'</div></div></div><div class="card"><div class="ch"><i class="ti ti-bell"></i> Recordatorio</div><div class="cb"><div class="fr"><div class="fg"><div class="fl">Fecha próximo servicio</div><input id="cier-next" type="date" onchange="RO.nextDate=this.value"></div><div class="fg"><div class="fl">Servicio</div><input id="cier-svc" value="Mantenimiento preventivo"></div></div></div></div><div style="padding:0"><button class="btn p full" style="margin-bottom:8px" onclick="saveRO()"><i class="ti ti-device-floppy"></i> Guardar orden completa</button><button class="btn g full" onclick="exportPDF()"><i class="ti ti-file-type-pdf"></i> Generar y enviar recibo (PDF)</button></div>';
   return '';
@@ -3587,6 +3641,7 @@ function buildEstSum(){
   var se=document.getElementById('est-estado');if(se)se.value=(RO.estado==='abierta'||RO.estado==='pendiente')?'pendiente':'pagado';
   var sp2=document.getElementById('est-pago');if(sp2&&RO.pago&&RO.pago!=='Cortesía')sp2.value=RO.pago;
   var dd=document.getElementById('est-desc');if(dd)dd.value=RO.descuento||0;
+  var dgi=document.getElementById('est-diag');if(dgi)dgi.value=RO.diagPagado||0;
   var fin=document.getElementById('est-final');if(fin)fin.value=(RO.totalManual==null?'':RO.totalManual);
   var dt2=document.getElementById('est-desc-t');if(dt2)dt2.value=RO.descTipo==='$'?'$':'%';
   var dm=document.getElementById('est-desc-m');if(dm)dm.value=RO.descMotivo||'';
@@ -3672,7 +3727,7 @@ function dineroRO(o,rate){
   var r2=function(n){return Math.round(n*100)/100;};
   var sub=r2(svc+labor+piezas);
   var out={svc:r2(svc),labor:r2(labor),piezas:r2(piezas),sub:sub,
-           descAmt:0,ajuste:0,base:sub,ivu:0,total:0,manual:false};
+           descAmt:0,diagAmt:0,ajuste:0,base:sub,ivu:0,total:0,manual:false};
   /* 🐛 ARREGLADO 31-jul-2026 (inspección, eje 2: que los números CUADREN entre superficies).
      `dineroRO` no miraba `o.sinIVU`, pero el reporte del contable (`ivuMes`) y el CSV sí. Un
      ingreso manual de $200 marcado "NO incluye IVU" salía así en el detalle, el PDF y el link
@@ -3704,8 +3759,28 @@ function dineroRO(o,rate){
   out.base=r2(sub-out.descAmt);
   out.ivu=conIVU?r2(out.base*0.115):0;
   out.total=r2(out.base+out.ivu);
+  /* (25-dic) DIAGNÓSTICO YA PAGADO: lo que el cliente pagó antes (con IVU) se resta del total.
+     No es un pago de esta orden: ese dinero ya se contó como venta en la orden del diagnóstico.
+     Se baja de la base, no debajo del IVU, para que subtotal, IVU y total cuadren con el reporte. */
+  var dg=r2(Number(o.diagPagado)||0);
+  if(dg>0&&out.total>0){
+    out.total=r2(out.total-Math.min(dg,out.total));
+    var b0=out.base;
+    out.base=conIVU?r2(out.total/1.115):out.total;
+    out.ivu=r2(out.total-out.base);
+    out.diagAmt=r2(b0-out.base);
+  }
   return out;
 }
+// Cuánto del diagnóstico (con IVU) consumió esta orden. Con precio final acordado cuenta completo: ese precio ya va rebajado.
+function diagUsado(o){
+  var dg=Math.round((Number(o.diagPagado)||0)*100)/100;
+  if(!(dg>0)||sinCargo(o))return 0;
+  var c=dineroRO(o);if(c.manual)return dg;
+  return Math.min(dg,dineroRO(Object.assign({},o,{diagPagado:0})).total);
+}
+function diagLbl(o){return 'Diagnóstico ya pagado'+(o.sinIVU?'':' ($'+r2c(o.diagPagado)+' con IVU)');}
+function r2c(n){return (Math.round((Number(n)||0)*100)/100).toFixed(2);}
 function calcEst(){
   var rate=DB.settings.laborRate||103;
   var m=dineroRO(RO,rate);
@@ -3727,7 +3802,7 @@ function calcEst(){
     if(av)av.innerHTML=m.manual
       ? ('Total fijado en <strong>$'+tot.toFixed(2)+'</strong>. Los renglones suman $'+sub.toFixed(2)+
          ', así que en la factura sale un <strong>ajuste de '+(m.ajuste<0?'&minus;':'+')+'$'+Math.abs(m.ajuste).toFixed(2)+
-         '</strong> para que le cuadre al cliente. El descuento no se usa cuando fijas el precio.')
+         '</strong> para que le cuadre al cliente. El descuento y el diagnóstico ya pagado no se restan cuando fijas el precio: pon el precio ya rebajado.')
       : 'Déjalo vacío para que la app calcule el total normal (subtotal + IVU).';
   }
   var ss=document.getElementById('est-sub');if(ss)ss.textContent='$'+sub.toFixed(2);
@@ -3742,6 +3817,7 @@ function calcEst(){
       (partsTotal>0?'<div class="er" style="font-size:12px"><span style="color:var(--gray-500)">Piezas</span><span>$'+partsTotal.toFixed(2)+'</span></div>':'')+
       (m.manual&&Math.abs(m.ajuste)>=0.005?'<div class="er" style="font-size:12px"><span style="color:var(--blue);font-weight:700">Ajuste acordado con el cliente</span><span style="color:var(--blue);font-weight:700">'+(m.ajuste<0?'− $':'+ $')+Math.abs(m.ajuste).toFixed(2)+'</span></div>':'')+
       (descAmt>0&&!sinCargo(RO)?'<div class="er" style="font-size:12px"><span style="color:var(--green)">Descuento'+(RO.descTipo==='$'?'':' ('+d+'%)')+'</span><span style="color:var(--green)">— $'+descAmt.toFixed(2)+'</span></div>':'')+
+      (m.diagAmt>0?'<div class="er" style="font-size:12px"><span style="color:var(--green)">'+diagLbl(RO)+'</span><span style="color:var(--green)">— $'+m.diagAmt.toFixed(2)+'</span></div>':'')+
       (sinCargo(RO)?'<div class="er" style="font-size:12px"><span style="color:var(--blue);font-weight:700">'+iconoSinCargo(RO)+' '+(RO.devuelta?'Devuelta al cliente':RO.garantia?'Garantía — sin costo':'Cortesía del taller')+'</span><span style="color:var(--blue);font-weight:700">— $'+sub.toFixed(2)+'</span></div>':'');
   }
   return tot;
@@ -3798,6 +3874,7 @@ function roViewHTML(){
     '<div style="border-top:2px solid var(--gray-200);margin-top:8px;padding-top:8px">'+
     '<div style="display:flex;justify-content:space-between"><span>Subtotal</span><span>$'+sub.toFixed(2)+'</span></div>'+
     (descAmt>0&&!sinCargo(RO)?'<div style="display:flex;justify-content:space-between;color:var(--green)"><span>Descuento</span><span>— $'+descAmt.toFixed(2)+'</span></div>':'')+
+    (_vm.diagAmt>0?'<div style="display:flex;justify-content:space-between;color:var(--green)"><span>'+diagLbl(RO)+'</span><span>— $'+_vm.diagAmt.toFixed(2)+'</span></div>':'')+
     '<div style="display:flex;justify-content:space-between"><span>IVU 11.5%</span><span>$'+ivu.toFixed(2)+'</span></div>'+
     '<div style="display:flex;justify-content:space-between;font-weight:800;font-size:16px;color:var(--red);margin-top:4px"><span>Total</span><span>'+(sinCargo(RO)?('$0.00 '+iconoSinCargo(RO)):'$'+tot.toFixed(2))+'</span></div></div></div></div>';
   // Denegados
@@ -4046,6 +4123,7 @@ function exportPDF(){
     fila((_pm.ajuste<0&&Math.abs(_pm.ajuste+ivu)<0.02)?'Precio redondo acordado (IVU incluido)':'Ajuste acordado con el cliente',(_pm.ajuste<0?'- $':'+ $')+Math.abs(_pm.ajuste).toFixed(2));
   }
   else if(discAmt>0){fila('Descuento'+(RO.descTipo==='$'?'':' ('+disc+'%)'),'- $'+discAmt.toFixed(2));}
+  if(_pm.diagAmt>0)fila(diagLbl(RO),'- $'+_pm.diagAmt.toFixed(2));
   fila('IVU 11.5%','$'+ivu.toFixed(2));
   doc.setDrawColor(17,17,17);doc.setLineWidth(0.5);doc.line(M,y-2,W-M,y-2);doc.setLineWidth(0.2);y+=4;
   fila('Total','$'+totalFinal.toFixed(2),true);y+=8;
@@ -5380,6 +5458,7 @@ function openRODetail(roId){
     (_m.manual&&Math.abs(_m.ajuste)>=0.005?'<div class="er"><span style="color:var(--blue);font-weight:700">Ajuste acordado con el cliente</span><span style="color:var(--blue);font-weight:700">'+(_m.ajuste<0?'− $':'+ $')+Math.abs(_m.ajuste).toFixed(2)+'</span></div>':'')+
     (o.garantia?'<div class="er"><span style="color:var(--green);font-weight:700">🛡 Garantía — sin costo'+(o.garantiaMotivo?' — '+o.garantiaMotivo:'')+(o.garantiaRO?' · orden original '+o.garantiaRO:'')+'</span><span style="color:var(--green);font-weight:700">— $'+(o.garantiaValor||sub).toFixed(2)+'</span></div>':'')+
     (!sinCargo(o)&&(o.descValor||0)>0?'<div class="er"><span style="color:var(--green)">Descuento'+(o.descTipo==='$'?'':' ('+(o.descuento||0)+'%)')+(o.descMotivo?' — '+o.descMotivo:'')+'</span><span style="color:var(--green)">— $'+(o.descValor||0).toFixed(2)+'</span></div>':'')+
+    (_m.diagAmt>0?'<div class="er"><span style="color:var(--green)">'+diagLbl(o)+'</span><span style="color:var(--green)">— $'+_m.diagAmt.toFixed(2)+'</span></div>':'')+
     '<div class="er"><span>IVU (11.5%)</span><span>$'+(sinCargo(o)?'0.00':ivu.toFixed(2))+'</span></div>'+
     '<div class="tot-bar"><span>Total</span><span>$'+(o.total||0).toFixed(2)+(sinCargo(o)?' '+iconoSinCargo(o):'')+'</span></div>'+
     '<div style="margin-top:8px;font-size:12px;color:var(--gray-400)">Método de pago: '+(o.pago||'—')+'</div>'+
@@ -6083,6 +6162,7 @@ function restaurarDePapelera(roId){
   var o;try{o=JSON.parse(JSON.stringify(p));}catch(e){return false;}
   var gar=o._garage||[];
   delete o._delAt;delete o._delBy;delete o._delMotivo;delete o._garage;
+  o._restAt=o._editedAt=new Date().toISOString();   // para que un equipo atrasado no la vuelva a borrar (ver reconciliarPapelera)
   DB.ordenes.push(o);
   gar.forEach(function(g){if(!(DB.garage||[]).some(function(x){return x.id===g.id;}))(DB.garage=DB.garage||[]).push(g);});
   DB.papelera.splice(idx,1);
@@ -7261,7 +7341,7 @@ function shareStatus(roId){
   var ivuCli=_cm.ivu;
   var snap={n:taller(),ph:waNum(s.shopPhone)||'',id:o.id,
     c:((o.cliente||'').split(' ')[0])||'Cliente',v:veh||'Tu vehículo',
-    sv:svCli,sub:Math.round(subCli*100)/100,desc:descCli,ivu:ivuCli,aj:_cm.manual?_cm.ajuste:0,cort:!!o.cortesia,gar:!!o.garantia,garRO:o.garantiaRO||'',
+    sv:svCli,sub:Math.round(subCli*100)/100,desc:descCli,dg:_cm.diagAmt,dgl:_cm.diagAmt>0?diagLbl(o):'',ivu:ivuCli,aj:_cm.manual?_cm.ajuste:0,cort:!!o.cortesia,gar:!!o.garantia,garRO:o.garantiaRO||'',
     // el nombre real del recomendado: el campo es `nombre` — leyendo `n`/`desc` salían todos
     // como la palabra "Recomendado" y el cliente no sabía qué le hacía falta.
     dn:_ln.dn,
@@ -7571,6 +7651,7 @@ function renderCustomerStatus(){
     desglose+='<div style="margin-top:10px;padding-top:8px;border-top:1px solid #eee">';
     desglose+=fila('Subtotal',M(d.sub));
     if(d.desc>0)desglose+=fila('Descuento','— '+M(d.desc),'#1FA463');
+    if(d.dg>0)desglose+=fila(E(d.dgl||'Diagnóstico ya pagado'),'— '+M(d.dg),'#1FA463');
     // (30-nov, Codex) total redondo = subtotal: el ajuste ES el IVU. No aplica con cortesia/garantia ni sin IVU.
     var _redondo=!d.cort&&!d.gar&&d.ivu>0.005&&d.aj<0&&Math.abs(d.aj+d.ivu)<0.011;
     if(d.aj&&Math.abs(d.aj)>=0.005)desglose+=fila(_redondo?'Precio redondo acordado (IVU incluido)':'Ajuste acordado',(d.aj<0?'— ':'+ ')+M(Math.abs(d.aj)),'#2196F3');
