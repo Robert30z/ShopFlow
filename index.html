@@ -516,7 +516,7 @@ textarea{resize:vertical;min-height:52px;line-height:1.5}
 /* VERSIÓN VISIBLE — tiene que cuadrar con `CACHE_V` en sw.js (lo vigila test/version.js).
    Sin esto, la única forma de saber si el iPad ya cogió el código nuevo era adivinar: recargaba
    dos veces y se quedaba con la duda de si habia agarrado. Ahora Ajustes se lo dice de frente. */
-var APP_V='v61';
+var APP_V='v62';
 var MESES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 var DB={ordenes:[],clientes:[],garage:[],gastos:[],suplidores:[],ordenesS:[],inventario:[],serviceParts:{},citas:[],svcsCustom:[],catsCustom:[],tecnicos:[],tecCounter:0,jobsCustom:[],promos:[],roCounter:0,settings:{laborRate:103,shopName:'',shopPhone:'',shopAddress:''}};
 /* (24-nov) Marca del taller: un taller nuevo arranca SIN nombre (antes heredaba 'Pit Stop'). Todo texto
@@ -2009,7 +2009,10 @@ function saveLocalOnly(){try{localStorage.setItem('sf_v1',JSON.stringify(DB));re
    refresca, el guard compara el próximo guardado contra un conteo viejo y bloquea trabajo bueno. */
 /* Los ajustes se unen llave por llave: lo que se cambió AQUÍ desde la última sincronización se queda;
    lo demás viene de la nube. Sin esto, unir por un choque devolvía el ajuste recién cambiado. */
-var _ajustesBase=null;
+// (25-dic) La base se guarda tambien en el equipo: un ajuste cambiado sin senal se perdia al cerrar y reabrir.
+var BASE_KEY='sf_ajustes_base',_ajustesBase=null;
+try{_ajustesBase=localStorage.getItem(BASE_KEY);if(_ajustesBase!==null)JSON.parse(_ajustesBase);}catch(e){_ajustesBase=null;}
+function ponBase(js){_ajustesBase=js;try{localStorage.setItem(BASE_KEY,js);}catch(e){try{localStorage.removeItem(BASE_KEY);}catch(e2){}}}
 function ajustesNube(){var a=JSON.parse(JSON.stringify(DB.settings||{}));delete a.aiKey;delete a.backup;return a;}
 function ajustesCambiados(){
   if(_ajustesBase===null)return {};
@@ -2025,7 +2028,7 @@ function aplicarRemoto(remota,rev){
   if(!DB._demo)reconciliarDisco();   // otra pestaña pudo guardar algo que esta no conoce
   antes=censo(DB).n;var mios=ajustesCambiados();
   DB=mergeDB(DB,remota||{});
-  _ajustesBase=JSON.stringify(ajustesNube());
+  ponBase(JSON.stringify(ajustesNube()));
   Object.keys(mios).forEach(function(k){if(mios[k]===undefined)delete DB.settings[k];else DB.settings[k]=mios[k];});
   reconciliarPapelera();
   _lastPushRev=rev||0;
@@ -2167,8 +2170,11 @@ async function syncPull(){
   var res=await c.from('shops').select('data,rev').eq('owner',uid).maybeSingle();
   if(res.error){_lastSyncErr=res.error.message;console.warn('sync pull',res.error.message);updSyncStatus('error');return;}
   if(!res.data){ // primer equipo: crea la fila con lo que haya local
+    var pend1=leePend();try{reconciliarDisco();}catch(e){}
+    var aj1=JSON.stringify(ajustesNube());
     var ins=await c.from('shops').insert({owner:uid,name:(DB.settings&&DB.settings.shopName)||'Taller',data:cloudDataPayload(),rev:1,updated_by:deviceLabel()});
     if(ins&&ins.error){_lastSyncErr=ins.error.message;updSyncStatus('error');return;}
+    quitaPend(pend1);ponBase(aj1);
     _lastPushRev=1;_lastPullAt=Date.now();_lastSyncErr='';schedulePhotoUpload();updSyncStatus('ok');return;
   }
   aplicarRemoto(res.data.data||{},res.data.rev||0);
@@ -2176,8 +2182,20 @@ async function syncPull(){
   // Las aprobaciones que el cliente dio desde el link viven en su propia tabla: se bajan aquí.
   try{aprobPull();}catch(e){}
   try{tecPull().then(function(){return tecPublicar();}).catch(function(){});}catch(e){}
+  if(leePend()&&_syncOn&&!DB._demo){clearTimeout(_syncTimer);_syncTimer=setTimeout(syncPush,1500);}   // habia algo sin subir
 }
-function scheduleSyncPush(){if(!_syncOn||_syncApplying||DB._demo)return;clearTimeout(_syncTimer);_syncTimer=setTimeout(syncPush,1500);}
+// (25-dic) Lo guardado sin senal se quedaba SOLO en el equipo: al volver el internet se bajaba pero no se subia,
+// y salia 'ok'. Todo guardado deja una marca que solo se quita cuando la nube confirma ESE guardado.
+// Sin marca (equipo que viene de la version vieja) cuenta como pendiente: sube una vez lo que estuviera atascado.
+var PEND_KEY='sf_por_subir',_pendMem=null;   // _pendMem: solo cuando el disco no deja escribir la marca
+function marcaPend(){
+  var v=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+  try{localStorage.setItem(PEND_KEY,v);_pendMem=null;}
+  catch(e){_pendMem=v;try{localStorage.removeItem(PEND_KEY);}catch(e2){}}   // sin marca = pendiente al reabrir
+}
+function leePend(){if(_pendMem!==null)return _pendMem;try{var v=localStorage.getItem(PEND_KEY);return v===null?'viejo':v;}catch(e){return 'viejo';}}
+function quitaPend(v){if(leePend()!==v)return;_pendMem=null;try{localStorage.setItem(PEND_KEY,'');}catch(e){}}
+function scheduleSyncPush(){if(!_syncApplying&&!DB._demo)marcaPend();if(!_syncOn||_syncApplying||DB._demo)return;clearTimeout(_syncTimer);_syncTimer=setTimeout(syncPush,1500);}
 async function syncPush(){
   var c=sbReady();if(!c||!_syncOn||DB._demo)return;var sess=(await c.auth.getSession()).data.session;if(!sess)return;
   if(_syncBusy){scheduleSyncPush();return;}_syncBusy=true;
@@ -2198,10 +2216,12 @@ async function syncPush(){
   var error=null,subio=false;
   try{
     for(var i=0;i<5&&!subio;i++){
+      var pend=leePend();   // la marca se lee ANTES de unir el disco: si otra pestaña guarda despues, no se quita la suya
+      try{reconciliarDisco();}catch(e){}
       var base=_lastPushRev,ajustes=JSON.stringify(ajustesNube());
       var res=await c.from('shops').update({data:cloudDataPayload(),rev:base+1,updated_by:deviceLabel(),name:(DB.settings&&DB.settings.shopName)||'Taller'}).eq('owner',sess.user.id).eq('rev',base).select('rev');
       if(res.error){error=res.error;break;}
-      if(res.data&&res.data.length){if(_lastPushRev<=base+1){_lastPushRev=base+1;_ajustesBase=ajustes;}subio=true;break;}   // si ya llegó algo más nuevo, manda eso
+      if(res.data&&res.data.length){if(_lastPushRev<=base+1){_lastPushRev=base+1;ponBase(ajustes);}quitaPend(pend);subio=true;break;}   // si ya llegó algo más nuevo, manda eso
       var q=await c.from('shops').select('data,rev').eq('owner',sess.user.id).maybeSingle();
       if(q.error){error=q.error;break;}
       if(!q.data){await syncPull();subio=true;break;}   // no había fila → créala
