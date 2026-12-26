@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>Historial de su carro | Pit Stop</title>
+<style>
+@font-face{font-family:Saira;src:url(fuentes/saira.woff2) format("woff2");font-weight:100 900;font-stretch:50% 125%;font-display:swap}
+@font-face{font-family:Hanken;src:url(fuentes/hanken.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{color-scheme:dark;--fondo:#0E151B;--alto:#18232C;--lin:#33434F;--tinta:#EEF3F6;--mut:#AAB8C3;--rojo:#CC1F2B;--a:#F5B82E;--r:#FF9A9A}
+*{box-sizing:border-box;margin:0}body{background:var(--fondo);color:var(--tinta);font:400 17px/1.5 Hanken,system-ui,sans-serif;min-height:100dvh}
+.c{width:min(680px,100% - 36px);margin-inline:auto;padding-bottom:70px}.ej{background:var(--a);color:#1A1405;font-weight:650;font-size:15px;text-align:center;padding:9px 14px}
+.m{font:700 1.15rem Saira;padding:24px 0 30px}h1,h2,.mi{font-family:Saira,system-ui,sans-serif;font-stretch:86%;font-weight:700;line-height:1.05;text-wrap:balance}
+h1{font-size:clamp(2.3rem,9vw,3.6rem)}.d{color:var(--mut);margin:12px 0 26px;max-width:46ch}
+label{display:block;font-weight:650;margin:18px 0 6px}input{width:100%;min-height:58px;padding:0 14px;background:var(--alto);color:var(--tinta);border:1px solid #7B8D9A;border-radius:6px;font:600 1.2rem Hanken}
+#vin{text-transform:uppercase;letter-spacing:.06em;font-size:clamp(1rem,4.6vw,1.25rem)}.ay{color:var(--mut);font-size:15.5px;margin-top:6px}
+button{min-height:58px;padding:0 28px;border:0;border-radius:6px;background:var(--rojo);color:#fff;font:700 1.15rem Saira;cursor:pointer;margin-top:26px;width:100%}button:active{transform:translateY(1px)}button[disabled]{opacity:.65}
+.otro{background:none;border:1px solid #7B8D9A;color:var(--tinta)}:focus-visible{outline:3px solid var(--a);outline-offset:3px}#e,#e2{color:var(--r);margin-top:14px;font-weight:600;min-height:1.5em}
+/* el camino: cada visita es una parada, puesta por el millaje del panel */
+ol{list-style:none;padding:0;margin:30px 0 0}ol>li{position:relative;padding:0 0 36px 34px}ol>li::before{content:"";position:absolute;left:8px;top:14px;bottom:-14px;width:4px;background:repeating-linear-gradient(var(--mut) 0 14px,transparent 14px 26px)}
+ol>li:last-child::before{display:none}ol>li::after{content:"";position:absolute;left:0;top:7px;width:20px;height:20px;border-radius:50%;background:var(--rojo);border:4px solid var(--fondo);outline:2px solid var(--tinta)}
+.mi{font-size:2.1rem;display:block}.fe{color:var(--mut)}.pd{display:inline-flex;align-items:center;border-radius:6px;font-family:Saira;font-weight:700;text-decoration:none;width:auto;min-height:50px;margin-top:12px;padding:0 20px;font-size:1.05rem;background:var(--tinta);color:var(--fondo)}ul{padding:0;margin:10px 0 0;list-style:none}ul li{padding:7px 0;font-size:1.1rem}h1:focus{outline:none}[hidden]{display:none!important}
+</style></head><body><p class="ej" id="ej">EJEMPLO. El carro y los trabajos son inventados.</p><main class="c"><p class="m">Pit Stop</p>
+<form id="f" novalidate><h1>El historial de su carro</h1><p class="d">Vea los trabajos que Pit Stop le ha hecho, con fecha y millaje.</p>
+<label for="vin">VIN del carro</label><input id="vin" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="24" aria-describedby="av e"><p class="ay" id="av">Son 17 letras y números. Está en la licencia del carro y en el cristal, del lado del chofer.</p>
+<label for="tel">Su número de teléfono</label><input id="tel" type="tel" autocomplete="tel" maxlength="20" aria-describedby="at e"><p class="ay" id="at">El mismo que nos dio cuando trajo el carro.</p>
+<button id="b">Ver historial</button><p id="e" role="alert"></p></form>
+<section id="r" hidden><h1 id="ca" tabindex="-1"></h1><p class="d" id="cu"></p><ol id="l"></ol><p class="d" id="re" hidden>¿Quiere bajar sus recibos? Pídale a Pit Stop el enlace privado de su carro.</p><p id="e2" role="alert"></p><button class="otro" id="o" type="button">Buscar otro carro</button></section></main>
+<script>
+'use strict';
+var $=function(i){return document.getElementById(i)},E=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return '&#'+c.charCodeAt(0)+';'})};
+var MES=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+/* NUBE=null: muestra con datos inventados. En vivo: {url:'https://...supabase.co',key:'clave publica anon',taller:'pitstop'} */
+var NUBE={url:'https://pvsddtmgwmqcdcmuvhim.supabase.co',key:'sb_publishable_RLIGlQ1gsNrh8tsB_ihWNA_8PazIEW2',taller:'pitstop'},K=(location.hash.match(/^#k=([0-9a-f]{32})$/)||[])[1]||'';
+var EV=[{ro:'RO-3',recibo:true,vehiculo:'Toyota Corolla 2014',fecha:'2026-12-12',millas:112480,trabajos:['Pastillas de freno delanteras','Revisión de gomas y presión']},{ro:'RO-2',recibo:true,vehiculo:'Toyota Corolla 2014',fecha:'2026-08-03',millas:107150,trabajos:['Cambio de aceite sintético y filtro']},{ro:'RO-1',recibo:false,vehiculo:'Toyota Corolla 2014',fecha:'2026-03-21',millas:101900,trabajos:['Batería nueva','Prueba del alternador']}];
+var EJ={vin:'1EJEMPL0PRTAB2026',tel:'7875550100',k:'e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0'};if(NUBE)$('ej').hidden=true;
+async function rpc(fn,a){
+ if(!NUBE){if(fn==='historial_enlace')return a.p_token===EJ.k?{ok:true,visitas:EV}:{ok:false,err:'no'};
+  if(fn==='historial_recibo'){var f=await fetch('recibo-ejemplo.pdf');return{ok:f.ok,blob:await f.blob()}}
+  return a.p_vin===EJ.vin&&a.p_tel===EJ.tel?{ok:true,visitas:EV.map(function(v){return{vehiculo:v.vehiculo,fecha:v.fecha,millas:v.millas,trabajos:v.trabajos}})}:{ok:false,err:'no'}}
+ var r=await fetch(NUBE.url+'/rest/v1/rpc/'+fn,{method:'POST',headers:{apikey:NUBE.key,Authorization:'Bearer '+NUBE.key,'Content-Type':'application/json'},body:JSON.stringify(a)});
+ if(!r.ok)throw new Error('http '+r.status);return r.json()}
+var MSG={no:'No encontramos trabajos con ese VIN y ese teléfono. Revise los números o escríbale a Pit Stop.',rate:'Se intentó muchas veces. Por seguridad, espere un rato o escríbale a Pit Stop.',red:'No hay conexión. Intente otra vez.'};
+$('f').onsubmit=async function(ev){ev.preventDefault();var v=$('vin').value.toUpperCase().replace(/[^A-Z0-9]/g,''),t=$('tel').value.replace(/\D/g,'').slice(-10);$('e').textContent='';
+ if(/[IOQ]/.test(v)){$('e').textContent='Un VIN no lleva las letras I, O ni Q. Si ve una, es un 1 o un 0.';$('vin').focus();return}
+ if(v.length!==17){$('e').textContent='El VIN tiene 17 letras y números. Usted puso '+v.length+'.';$('vin').focus();return}
+ if(t.length!==10){$('e').textContent='Ponga los 10 números de su teléfono, con el 787 o el 939.';$('tel').focus();return}
+ $('b').disabled=true;$('b').textContent='Buscando…';var r;try{r=await rpc('historial_ver',{p_taller:NUBE?NUBE.taller:'',p_vin:v,p_tel:t})}catch(x){r={ok:false,err:'red'}}$('b').disabled=false;$('b').textContent='Ver historial';
+ if(!r||!r.ok){$('e').textContent=MSG[r&&r.err]||MSG.red;return}pinta(r)};
+function pinta(r){var con=!!K;$('ca').textContent=r.visitas[0].vehiculo||'Su carro';var k=r.visitas.length;$('cu').textContent=k===1?'1 visita a Pit Stop.':k+' visitas a Pit Stop. La más reciente va primero.';
+ $('l').innerHTML=r.visitas.map(function(x){var p=x.fecha.split('-'),f=(+p[2])+' de '+MES[+p[1]-1]+' de '+p[0];return '<li><b class="mi">'+(x.millas?Number(x.millas).toLocaleString('en-US')+' millas':f)+'</b>'+(x.millas?'<span class="fe">'+f+'</span>':'')+'<ul>'+x.trabajos.map(function(w){return '<li>'+E(w)+'</li>'}).join('')+'</ul>'+(con&&x.recibo?'<button type="button" class="pd" data-ro="'+E(x.ro)+'" aria-label="Bajar recibo del '+f+'">Bajar recibo</button>':'')+'</li>'}).join('');$('re').hidden=con;$('o').textContent=con?'Buscar por VIN':'Buscar otro carro';
+ $('f').hidden=true;$('r').hidden=false;scrollTo(0,0);$('ca').focus()}
+$('l').onclick=async function(ev){var b=ev.target.closest('[data-ro]');if(!b)return;$('e2').textContent='';b.disabled=true;b.textContent='Bajando…';try{var r=await rpc('historial_recibo',{p_token:K,p_ro:b.dataset.ro});if(!r.ok)throw 0;var bl=r.blob;if(!bl){var s=atob(r.pdf),u=new Uint8Array(s.length);for(var i=0;i<s.length;i++)u[i]=s.charCodeAt(i);bl=new Blob([u],{type:'application/pdf'})}
+ var a=document.createElement('a'),ur=URL.createObjectURL(bl);a.href=ur;a.download='Recibo-Pit-Stop-'+b.dataset.ro+'.pdf';document.body.appendChild(a);a.click();a.className='pd';a.textContent='Abrir recibo';a.removeAttribute('download');a.target='_blank';b.replaceWith(a);a.focus();return}catch(x){$('e2').textContent='No se pudo bajar el recibo. Intente otra vez.'}b.disabled=false;b.textContent='Bajar recibo'};
+if(K)rpc('historial_enlace',{p_token:K}).then(function(r){if(r&&r.ok)pinta(r);else{K='';$('e').textContent=r&&r.err==='rate'?MSG.rate:'Ese enlace ya no abre. Busque con el VIN o pídale uno nuevo a Pit Stop.'}}).catch(function(){$('e').textContent='No hay conexión. Abra el enlace otra vez.'});
+$('o').onclick=function(){K='';history.replaceState(null,'',location.pathname);$('r').hidden=true;$('f').hidden=false;$('vin').value=$('tel').value='';$('l').innerHTML='';$('vin').focus()};
+</script></body></html>
