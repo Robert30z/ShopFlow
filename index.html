@@ -421,6 +421,7 @@ textarea{resize:vertical;min-height:52px;line-height:1.5}
       <div class="card"><div class="ch"><i class="ti ti-users"></i> Técnicos del taller</div><div class="cb">
         <div class="tip-box" style="background:var(--blue-light);color:var(--blue)"><i class="ti ti-info-circle" style="font-size:16px;flex-shrink:0"></i><span>Añade tu equipo — cada técnico recibe un usuario automático (TEC-1, TEC-2…). Asigna el técnico en cada orden y ve sus órdenes, horas y comisiones en Finanzas → P&amp;L.</span></div>
         <div class="fr"><div class="fg"><div class="fl">Nombre</div><input id="tec-n" placeholder="Ej: Luis"></div><div class="fg"><div class="fl">% comisión (opcional)</div><input id="tec-c" type="number" step="0.5" min="0" placeholder="0"></div></div>
+        <div class="fr1"><div class="fg"><div class="fl">Número de licencia de mecánico (si la tiene)</div><input id="tec-lic" autocomplete="off" placeholder="Sale en la orden y en el recibo"></div></div>
         <button class="btn a full" onclick="addTecnico()" style="margin-top:8px"><i class="ti ti-user-plus"></i> Agregar técnico</button>
         <div id="tec-list" style="margin-top:10px"></div>
       </div></div>
@@ -516,7 +517,7 @@ textarea{resize:vertical;min-height:52px;line-height:1.5}
 /* VERSIÓN VISIBLE — tiene que cuadrar con `CACHE_V` en sw.js (lo vigila test/version.js).
    Sin esto, la única forma de saber si el iPad ya cogió el código nuevo era adivinar: recargaba
    dos veces y se quedaba con la duda de si habia agarrado. Ahora Ajustes se lo dice de frente. */
-var APP_V='v62';
+var APP_V='v63';
 var MESES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 var DB={ordenes:[],clientes:[],garage:[],gastos:[],suplidores:[],ordenesS:[],inventario:[],serviceParts:{},citas:[],svcsCustom:[],catsCustom:[],tecnicos:[],tecCounter:0,jobsCustom:[],promos:[],roCounter:0,settings:{laborRate:103,shopName:'',shopPhone:'',shopAddress:''}};
 /* (24-nov) Marca del taller: un taller nuevo arranca SIN nombre (antes heredaba 'Pit Stop'). Todo texto
@@ -794,6 +795,7 @@ function fpFacturaLegacy(o){
 }
 function sellarFactura(o){
   if(!o)return;
+  delete o._cerrada;sellarTec(o);
   o._cerrada={ts:new Date().toISOString(),dev:deviceLabel(),fp:fpFactura(o),total:o.total||0,v:2};
 }
 function facturaSellada(o){return !!(o&&o._cerrada&&o._cerrada.fp);}
@@ -2057,6 +2059,8 @@ function cloudDataPayload(){var c=JSON.parse(JSON.stringify(DB));if(c.settings){
 function unirAppendOnly(gana,pierde){
   if(!gana||!pierde)return gana;
   var o;try{o=JSON.parse(JSON.stringify(gana));}catch(e){return gana;}
+  if(!o.tecDoc&&pierde.tecDoc&&o.tecnico&&pierde.tecDoc.id===o.tecnico)o.tecDoc=JSON.parse(JSON.stringify(pierde.tecDoc));   // un equipo viejo no borra quien firmo el trabajo
+  if(facturaSellada(o)&&o.tecDoc&&o.tecDoc.id&&o.tecnico!==o.tecDoc.id)o.tecnico=o.tecDoc.id;   // ni lo cambia sin reabrir
   ['pagos','_versiones'].forEach(function(k){
     var a=Array.isArray(gana[k])?gana[k]:[],b=Array.isArray(pierde[k])?pierde[k]:[];
     if(!a.length&&!b.length)return;
@@ -3032,7 +3036,7 @@ function buildPane(id){
 
   if(id==='estimado')return '<div class="card"><div class="ch"><i class="ti ti-receipt"></i> Resumen</div><div class="cb"><div id="est-cli" style="background:var(--gray-50);border-radius:var(--r-sm);padding:10px;margin-bottom:10px;font-size:12px"></div><div id="est-items"></div><div id="est-breakdown" style="margin:6px 0;padding:6px 0;border-top:1px solid var(--gray-100)"></div><div class="er"><span style="font-weight:700">Subtotal</span><span id="est-sub" style="font-weight:700">$0.00</span></div><div class="er" id="est-desc-row"><span>Descuento</span><span style="display:flex;align-items:center;gap:4px"><input id="est-desc" type="number" min="0" value="0" style="width:60px;text-align:right;font-size:12px" oninput="RO.descuento=parseFloat(this.value)||0;calcEst()"><select id="est-desc-t" style="width:auto;font-size:12px;padding:4px 6px" onchange="RO.descTipo=this.value;calcEst()"><option value="%">%</option><option value="$">$</option></select></span></div><div class="fr1" id="est-desc-m-row" style="display:none;margin:2px 0 6px"><div class="fg"><input id="est-desc-m" placeholder="Motivo del descuento (ej: cliente frecuente)" style="font-size:11px" oninput="RO.descMotivo=this.value"></div></div><div class="er"><span>Diagnóstico ya pagado ($)</span><span><input id="est-diag" type="number" min="0" step="0.01" inputmode="decimal" value="0" style="width:80px;text-align:right;font-size:12px" oninput="RO.diagPagado=Math.max(0,parseFloat(this.value)||0);calcEst()"></span></div><div class="er"><span>IVU (11.5%)</span><span id="est-ivu">$0.00</span></div><div class="tot-bar"><span>Total</span><span id="est-tot">$0.00</span></div><div id="est-final-row" style="margin-top:10px;background:var(--blue-light);border:1.5px dashed var(--blue);border-radius:var(--r-md);padding:10px 12px"><div class="fl" style="margin-bottom:4px;color:var(--blue);font-weight:800">🤝 Precio final acordado con el cliente (todo incluido)</div><div style="display:flex;align-items:center;gap:8px"><span style="font-size:16px;font-weight:800;color:var(--blue)">$</span><input id="est-final" type="number" step="0.01" min="0" placeholder="ej: 140.00" style="flex:1;font-size:15px;font-weight:700" oninput="RO.totalManual=this.value;calcEst()"><button class="btn sm" onclick="limpiarPrecioFinal()" title="Volver al cálculo normal"><i class="ti ti-x"></i></button></div><div id="est-final-aviso" style="font-size:10px;color:var(--gray-500);margin-top:5px">Déjalo vacío para que la app calcule el total normal (subtotal + IVU).</div></div><div style="margin-top:10px;background:var(--gray-50);border:1.5px dashed var(--gray-200);border-radius:var(--r-md);padding:10px 12px"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:700"><input type="checkbox" id="est-cort" style="width:auto" onchange="setCortesiaRO(this.checked)"> 🤝 Cortesía del taller — el taller asume el costo (cliente paga $0)</label><div id="est-cort-m-row" style="display:none;margin-top:8px"><input id="est-cort-m" placeholder="Motivo (obligatorio — ej: disculpa por demora en la entrega)" style="font-size:11px" oninput="RO.cortesiaMotivo=this.value"><div style="font-size:10px;color:var(--gray-400);margin-top:4px">Queda registrado como cortesía en KPIs y en el CSV del contable — no cuenta como ingreso.</div></div></div><div style="margin-top:8px;background:var(--green-light);border:1.5px dashed var(--green);border-radius:var(--r-md);padding:10px 12px"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:700"><input type="checkbox" id="est-gar" style="width:auto" onchange="setGarantiaRO(this.checked)"> 🛡 Trabajo por GARANTÍA — se cubre una pieza o un trabajo anterior (cliente paga $0)</label><div id="est-gar-m-row" style="display:none;margin-top:8px"><input id="est-gar-m" placeholder="¿Qué se cubre? (obligatorio — ej: batería Duralast, invoice ADV-789012)" style="font-size:11px" oninput="RO.garantiaMotivo=this.value"><div class="fl" style="margin:7px 0 3px">Orden original (la que se está cubriendo)</div><select id="est-gar-ro" style="font-size:11px" onchange="RO.garantiaRO=this.value"></select><div style="font-size:10px;color:var(--gray-400);margin-top:4px">Sale en la factura y en el link del cliente, va en columna aparte en el CSV del contable, y NO cuenta como cortesía ni como ingreso.</div></div></div><div id="est-den" style="margin-top:10px"></div></div></div><div class="card"><div class="ch">Pago</div><div class="cb"><div class="fr"><div class="fg"><div class="fl">Método</div><select id="est-pago" onchange="RO.pago=this.value"><option>ATH Móvil</option><option>Cash</option><option>Tarjeta (Visa/MC)</option><option>Zelle</option><option>Venmo</option><option>Crédito</option></select></div><div class="fg"><div class="fl">Estado</div><select id="est-estado" onchange="RO.estado=this.value"><option value="pendiente">Pendiente</option><option value="pagado">Pagado</option></select></div></div><div class="fr fr1" style="margin-top:4px"><div class="fg"><div class="fl">Próximo servicio</div><input id="est-next" type="date" onchange="RO.nextDate=this.value"></div></div></div></div>';
 
-  if(id==='cierre')return '<div class="card" id="cier-resumen-card"><div class="ch"><i class="ti ti-checklist"></i> Revisa la orden completa antes de cerrar</div><div class="cb" id="cier-resumen" style="padding:10px 12px"></div><div style="padding:0 12px 12px"><button class="btn full" style="min-height:44px" onclick="showROView()"><i class="ti ti-eye"></i> Verla en pantalla completa</button></div></div><div class="card"><div class="ch"><i class="ti ti-user-cog"></i> Técnico asignado</div><div class="cb">'+((DB.tecnicos||[]).length?'<select onchange="RO.tecnico=this.value">'+tecOptionsHTML(RO.tecnico)+'</select>':'<div style="font-size:12px;color:var(--gray-400)">Añade tu equipo en Ajustes ⚙️ → Técnicos del taller para asignar quién hizo el trabajo.</div>')+'</div></div>'+((DB.asesores||[]).length?'<div class="card"><div class="ch"><i class="ti ti-user-check"></i> Asesor de servicio</div><div class="cb"><select onchange="RO.asesor=this.value">'+aseOptionsHTML(RO.asesor)+'</select></div></div>':'')+'<div class="card"><div class="ch"><i class="ti ti-shield-check" style="color:var(--ink)"></i> Términos y condiciones</div><div class="cb"><div class="disc">'+discTexto().replace(/\n/g,'<br>')+'</div></div></div><div class="card"><div class="ch"><i class="ti ti-bell"></i> Recordatorio</div><div class="cb"><div class="fr"><div class="fg"><div class="fl">Fecha próximo servicio</div><input id="cier-next" type="date" onchange="RO.nextDate=this.value"></div><div class="fg"><div class="fl">Servicio</div><input id="cier-svc" value="Mantenimiento preventivo"></div></div></div></div><div style="padding:0"><button class="btn p full" style="margin-bottom:8px" onclick="saveRO()"><i class="ti ti-device-floppy"></i> Guardar orden completa</button><button class="btn g full" onclick="exportPDF()"><i class="ti ti-file-type-pdf"></i> Generar y enviar recibo (PDF)</button></div>';
+  if(id==='cierre')return '<div class="card" id="cier-resumen-card"><div class="ch"><i class="ti ti-checklist"></i> Revisa la orden completa antes de cerrar</div><div class="cb" id="cier-resumen" style="padding:10px 12px"></div><div style="padding:0 12px 12px"><button class="btn full" style="min-height:44px" onclick="showROView()"><i class="ti ti-eye"></i> Verla en pantalla completa</button></div></div><div class="card"><div class="ch"><i class="ti ti-user-cog"></i> Técnico asignado</div><div class="cb">'+((DB.tecnicos||[]).length?'<select onchange="RO.tecnico=this.value;delete RO.tecDoc">'+tecOptionsHTML(RO.tecnico)+'</select>':'<div style="font-size:12px;color:var(--gray-400)">Añade tu equipo en Ajustes ⚙️ → Técnicos del taller para asignar quién hizo el trabajo.</div>')+'</div></div>'+((DB.asesores||[]).length?'<div class="card"><div class="ch"><i class="ti ti-user-check"></i> Asesor de servicio</div><div class="cb"><select onchange="RO.asesor=this.value">'+aseOptionsHTML(RO.asesor)+'</select></div></div>':'')+'<div class="card"><div class="ch"><i class="ti ti-shield-check" style="color:var(--ink)"></i> Términos y condiciones</div><div class="cb"><div class="disc">'+discTexto().replace(/\n/g,'<br>')+'</div></div></div><div class="card"><div class="ch"><i class="ti ti-bell"></i> Recordatorio</div><div class="cb"><div class="fr"><div class="fg"><div class="fl">Fecha próximo servicio</div><input id="cier-next" type="date" onchange="RO.nextDate=this.value"></div><div class="fg"><div class="fl">Servicio</div><input id="cier-svc" value="Mantenimiento preventivo"></div></div></div></div><div style="padding:0"><button class="btn p full" style="margin-bottom:8px" onclick="saveRO()"><i class="ti ti-device-floppy"></i> Guardar orden completa</button><button class="btn g full" onclick="exportPDF()"><i class="ti ti-file-type-pdf"></i> Generar y enviar recibo (PDF)</button></div>';
   return '';
 }
 
@@ -3919,6 +3923,7 @@ function roViewHTML(){
 }
 
 function upsertRO(){
+  sellarTec(RO);
   var idx=DB.ordenes.findIndex(function(x){return x.id===RO.id;});
   if(idx===-1){RO.id=nextRONum();DB.ordenes.push(JSON.parse(JSON.stringify(RO)));}
   else{DB.ordenes[idx]=JSON.parse(JSON.stringify(RO));}
@@ -4087,6 +4092,7 @@ function exportPDF(){
   dato('Teléfono',RO.tel,M+6,y+15);dato('Tablilla',String(v.tag||'').toUpperCase(),W/2+2,y+15);
   dato('Millaje',odo,M+6,y+24);dato('VIN',v.vin,W/2+2,y+24);
   y+=39;
+  var tl=tecLinea(RO);if(tl){doc.setFontSize(9);doc.setTextColor(26,26,26);doc.text(doc.splitTextToSize('Trabajo hecho por: '+tl,W-2*M)[0],M,y-2);y+=6;}
   function titulo(s){doc.setFont(undefined,'bold');doc.setFontSize(9.5);doc.setTextColor(215,25,32);doc.text(s.toUpperCase(),M,y);y+=5;doc.setTextColor(26,26,26);doc.setFont(undefined,'normal');doc.setFontSize(9.5);}
   function nuevaPag(h){if(y+h>276){doc.addPage();y=18;}}
   if((RO.queja||'').trim()){
@@ -4407,6 +4413,7 @@ function workOrderPDF(){
   doc.text('Vehículo: '+(veh||'—'),14,y);doc.text('Tablilla: '+String(RO.vehiculo.tag||'—').toUpperCase()+(RO.vehiculo.color?' · '+RO.vehiculo.color:''),110,y);y+=5;
   doc.text('Odómetro entrada: '+(RO.vehiculo.odoIn||'—')+' mi',14,y);
   if(RO.vehiculo.vin)doc.text('VIN: '+RO.vehiculo.vin,110,y);
+  var tl=tecLinea(RO);if(tl){y+=5;doc.text(doc.splitTextToSize('Mecánico: '+tl,182)[0],14,y);}
   y+=8;
 
   // Queja — la misión del técnico
@@ -4488,7 +4495,7 @@ function printWorkOrder(roId){
   var o=DB.ordenes.find(function(x){return x.id===roId;});
   if(!o){alert('Orden no encontrada.');return;}
   var savedRO=RO;
-  RO={id:o.id,fecha:o.fecha,cliente:o.cliente,tel:o.tel,vehiculo:o.vehiculo||{},queja:o.queja||'',servicios:o.servicios||[],estado:o.estado,techNotes:o.techNotes||'',auth1:o.auth1||null,sigData:o.sigData||{},sigTimes:o.sigTimes||{},total:o.total||0};
+  RO={id:o.id,fecha:o.fecha,cliente:o.cliente,tel:o.tel,vehiculo:o.vehiculo||{},queja:o.queja||'',servicios:o.servicios||[],estado:o.estado,techNotes:o.techNotes||'',tecnico:o.tecnico||'',tecDoc:o.tecDoc?JSON.parse(JSON.stringify(o.tecDoc)):null,_cerrada:o._cerrada||null,_versiones:o._versiones||[],auth1:o.auth1||null,sigData:o.sigData||{},sigTimes:o.sigTimes||{},total:o.total||0};
   workOrderPDF();
   RO=savedRO;
 }
@@ -5663,7 +5670,7 @@ function registrarAbono(roId){
   var met=prompt('¿Cómo te pagó ese abono?\n(ATH Móvil / Cash / Tarjeta / Zelle / Cheque)',o.pago||'ATH Móvil');
   if(met===null)return;
   conFacturaEditable(roId,'registrar un abono de $'+amt.toFixed(2),function(o){
-    var pg=registrarPago(o,amt,met);
+    sellarTec(o);var pg=registrarPago(o,amt,met);
     var apuntado=pg?pg.monto:0,vuelto=(pg&&pg.vuelto)||0;
     var saldada=o.abonado>=(o.total||0)-0.01;
     if(saldada){
@@ -5801,6 +5808,7 @@ function cobrarYCerrar(roId){
           'DEVUÉLVELE $'+vueltoAhora.toFixed(2)+' de vuelto.\n\n'+
           'Al taller le entran $'+recibeAhora.toFixed(2)+' — eso es lo que apunto en la caja.');
   }
+  sellarTec(o);   // todavia abierta: aqui se congela quien hizo el trabajo
   if(recibeAhora>0)registrarPago(o,recibeAhora,o.pago);
   if((o.abonado||0)>=total-0.005){
     o.estado='pagado';o.pagadoFecha=new Date().toISOString();
@@ -5848,6 +5856,7 @@ function markPaid(roId){
   o.pago=(m||o.pago||'ATH Móvil').trim();
   var falta=balanceRO(o);
   if(falta>0)registrarPago(o,falta,o.pago);       // el balance que acaba de entrar, fechado
+  sellarTec(o);
   o.estado='pagado';o.abonado=o.total||0;o.pagadoFecha=new Date().toISOString();
   sellarFactura(o);
   cerrarGarageDeRO(roId);                          // el carro no se queda "en trabajo" para siempre
@@ -7727,7 +7736,8 @@ function addTecnico(){
   if(!n){alert('Escribe el nombre del técnico.');return;}
   var c=parseFloat((document.getElementById('tec-c')||{value:''}).value);if(isNaN(c)||c<0)c=0;
   DB.tecCounter=(DB.tecCounter||0)+1;
-  DB.tecnicos.push({id:'TEC-'+DB.tecCounter,nombre:n,com:c,activo:true,creado:new Date().toISOString()});
+  var tl=document.getElementById('tec-lic'),lic=(tl?tl.value:'').trim();if(tl)tl.value='';
+  DB.tecnicos.push({id:'TEC-'+DB.tecCounter,nombre:n,lic:lic,com:c,activo:true,creado:new Date().toISOString()});
   var tn=document.getElementById('tec-n');if(tn)tn.value='';var tc=document.getElementById('tec-c');if(tc)tc.value='';
   saveDB();renderTecnicos();
 }
@@ -7735,6 +7745,8 @@ function editTecnico(id){
   var t=DB.tecnicos.find(function(x){return x.id===id;});if(!t)return;
   var n=prompt('Nombre del técnico:',t.nombre);if(n===null)return;
   if(n.trim())t.nombre=n.trim();
+  var li=prompt('Número de licencia de mecánico (déjalo vacío si no tiene):',t.lic||'');
+  if(li!==null)t.lic=li.trim();
   var c=prompt('% de comisión (sobre subtotal sin IVU de sus órdenes):',t.com||0);
   if(c!==null&&!isNaN(parseFloat(c))&&parseFloat(c)>=0)t.com=parseFloat(c);
   saveDB();renderTecnicos();
@@ -7990,7 +8002,7 @@ function renderTecnicos(){
   el.innerHTML=(DB.tecnicos||[]).length?DB.tecnicos.map(function(t){
     return '<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--gray-50);border-radius:var(--r-sm);margin-bottom:6px">'+
       '<span style="font-family:monospace;font-size:11px;font-weight:800;color:var(--blue);background:var(--blue-light);border-radius:5px;padding:2px 7px">'+t.id+'</span>'+
-      '<span style="flex:1;font-size:13px;font-weight:700">'+t.nombre+(t.com?' <span style="font-weight:400;color:var(--gray-400);font-size:11px">· '+t.com+'% com.</span>':'')+'</span>'+
+      '<span style="flex:1;font-size:13px;font-weight:700">'+_tecEsc(t.nombre)+(t.lic?' <span style="font-weight:400;color:var(--gray-500);font-size:11px">· Lic. '+_tecEsc(t.lic)+'</span>':'')+(t.com?' <span style="font-weight:400;color:var(--gray-400);font-size:11px">· '+t.com+'% com.</span>':'')+'</span>'+
       '<button onclick="tecEnlace(\''+t.id+'\')" title="Mandar su enlace de ShopFlow Técnico" aria-label="Mandar enlace a '+_tecEsc(t.nombre)+'" style="background:none;border:none;cursor:pointer;font-size:15px">📲</button>'+
       (t.portalTok?'<button onclick="tecQuitarEnlace(\''+t.id+'\')" title="Quitarle el acceso" aria-label="Quitar acceso a '+_tecEsc(t.nombre)+'" style="background:none;border:none;cursor:pointer;font-size:14px">🚫</button>':'')+
       '<button onclick="editTecnico(\''+t.id+'\')" style="background:none;border:none;cursor:pointer;font-size:14px">✏️</button>'+
@@ -8006,7 +8018,34 @@ function renderTecnicos(){
   if((DB.tecnicos||[]).length)el.innerHTML+='<div style="font-size:11px;color:var(--gray-500);margin-top:4px;line-height:1.4">📲 =mandarle su enlace de <b>ShopFlow Técnico</b>: ve solo las órdenes abiertas que le asignes (sin precios ni otros clientes) y te manda fotos, hallazgos y recomendaciones.'+
     (TEC_PUERTA===true?'':' <a href="#" onclick="tecCopiarSQL();return false" style="color:var(--blue);font-weight:700">Copiar el SQL del portal</a> (una sola vez, en Supabase).')+'</div>';
 }
-function asignarTec(roId,tid){var o=DB.ordenes.find(function(x){return x.id===roId;});if(!o)return;o.tecnico=tid;saveDB();try{tecPublicar();}catch(e){}}
+/* (25-dic) Quien hizo el trabajo y su licencia, para la orden y el recibo. Se sella al GUARDAR la orden y se congela
+   cuando se cierra: si despues el mecanico saca la licencia, cambia o se borra, un recibo viejo NO puede decir que la
+   tenia cuando hizo el trabajo. Los PDF solo leen (tecLinea), nunca sellan. */
+function yaCerro(o){return !!o&&(facturaSellada(o)||!!(o._versiones||[]).length||(!!o.estado&&o.estado!=='abierta'));}
+function selloTecDe(tid){var t=(DB.tecnicos||[]).find(function(x){return x.id===tid;});return t?{id:t.id,nombre:t.nombre,lic:t.lic||''}:null;}
+function sellarTec(o){
+  if(!o||facturaSellada(o))return;
+  if(!o.tecnico){delete o.tecDoc;return;}
+  var g=(DB.ordenes||[]).find(function(x){return x.id===o.id;}),cerro=yaCerro(g);   // como esta GUARDADA, no como va a quedar
+  if(o.tecDoc&&o.tecDoc.id===o.tecnico&&cerro)return;
+  if(cerro&&g.tecDoc&&g.tecDoc.id===o.tecnico){o.tecDoc=JSON.parse(JSON.stringify(g.tecDoc));return;}   // se fue a otro y volvio: el sello de antes
+  var d=selloTecDe(o.tecnico);
+  if(d&&cerro&&g.tecnico===o.tecnico)d.lic='';   // ya se cerro con el y sin sello: el nombre si, la licencia no se puede afirmar
+  if(d)o.tecDoc=d;else if(o.tecDoc&&o.tecDoc.id!==o.tecnico)delete o.tecDoc;
+}
+function tecLinea(o){
+  if(!o||!o.tecnico)return '';
+  var d=o.tecDoc&&o.tecDoc.id===o.tecnico?o.tecDoc:null;
+  if(!d){d=selloTecDe(o.tecnico);if(d&&yaCerro(o))d.lic='';}
+  return d&&d.nombre?d.nombre+(d.lic?' · Licencia '+d.lic:''):'';
+}
+function asignarTec(roId,tid){
+  var ok=conFacturaEditable(roId,'cambiar quién hizo el trabajo',function(o){
+    o.tecnico=tid;delete o.tecDoc;var d=selloTecDe(tid);if(d)o.tecDoc=d;   // se escoge ahora, a proposito
+    return saveDB();
+  });
+  if(ok){try{tecPublicar();}catch(e){}}else{try{rerenderCurrent();}catch(e){}}
+}
 // ============ ASESORES DE SERVICIO (quién vendió el trabajo) ============
 function addAsesor(){
   var el=document.getElementById('ase-n');var n=(el?el.value:'').trim();
