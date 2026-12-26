@@ -1,5 +1,5 @@
 // ShopFlow — prueba del ROUND-TRIP de fotos en la nube (Supabase Storage).
-// Crea un usuario temporal, captura una foto (se sube a la nube), borra la copia
+// Entra con la cuenta fija de prueba, captura una foto (se sube a la nube), borra la copia
 // local y verifica que se puede BAJAR de la nube (simula un 2do equipo).
 // Imprime TEST_UID= al final para limpiar el usuario temporal por el Management API.
 const { chromium } = require('playwright');
@@ -19,12 +19,14 @@ const ok = (c, n, d) => { console.log(`[${c?'PASS':'FAIL'}] ${n}${d?' — '+d:''
   await page.goto(BASE, { waitUntil:'load' });
   await page.waitForTimeout(1400);
 
-  const email='sftest_'+Date.now()+'@example.com', pass='Test123456!';
+  // 26-dic-2026: UNA cuenta fija. Antes creaba una por corrida y lleno la base de talleres vacios.
+  const email='sftest_fija@example.com', pass='Test123456!';
 
   // 1) crear usuario temporal + sesión
   const up = await page.evaluate(async ([email,pass]) => {
     const c=sbReady(); if(!c) return {err:'no client'};
-    const r=await c.auth.signUp({email,password:pass});
+    let r=await c.auth.signInWithPassword({email,password:pass});
+    if(r.error) r=await c.auth.signUp({email,password:pass});
     if(r.error) return {err:r.error.message};
     _syncOn=true;
     const s=(await c.auth.getSession()).data.session;
@@ -63,6 +65,10 @@ const ok = (c, n, d) => { console.log(`[${c?'PASS':'FAIL'}] ${n}${d?' — '+d:''
   }, [cap.id, cap.sp]);
   ok(dl.got, 'Otro equipo BAJA la foto desde la nube (photoResolve por sp)', JSON.stringify(dl));
   ok(dl.cachedBack, 'La foto bajada se re-cachea local para la próxima', JSON.stringify(dl));
+
+  // 5) limpiar: solo la foto que subio esta corrida
+  const rm = await page.evaluate(async sp => { const r=await sbReady().storage.from('fotos').remove([sp]); return {err:r.error&&r.error.message, n:(r.data||[]).length}; }, cap.sp);
+  ok(!rm.err && rm.n===1, 'La foto de prueba se borra de la nube', JSON.stringify(rm));
 
   ok(errors.length===0, 'Sin errores de página', errors.join(' | '));
   console.log('TEST_UID='+up.uid);
