@@ -1,7 +1,7 @@
 // ShopFlow service worker — la app abre SIN internet (mecánico móvil = señal mala).
 // Estrategia: index.html va red-primero (siempre fresco online, cache offline);
 // CDN y assets van cache-primero. Sube CACHE_V cuando cambie la estrategia.
-var CACHE_V='shopflow-v63';
+var CACHE_V='shopflow-v64';
 
 self.addEventListener('install',function(e){
   e.waitUntil(
@@ -46,6 +46,12 @@ self.addEventListener('fetch',function(e){
     e.respondWith(fetch(req,{cache:'no-store'}).catch(function(){
       return new Response('<meta name=viewport content="width=device-width"><p style="font:16px sans-serif;padding:40px;text-align:center">Sin señal. Conéctate y vuelve a abrir ShopFlow Técnico.</p>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
     }));
+    return;
+  }
+
+  // Historial del cliente (historial/): lo mismo que el portal, nunca se guarda como './index.html' ni se cachea
+  if(url.origin===location.origin&&/\/historial(\/|$)/.test(url.pathname)){
+    if(req.mode==='navigate')e.respondWith(fetch(req,{cache:'no-store'}));
     return;
   }
 

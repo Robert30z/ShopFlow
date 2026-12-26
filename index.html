@@ -482,6 +482,10 @@ textarea{resize:vertical;min-height:52px;line-height:1.5}
         <input type="file" id="import-file" accept=".json" style="display:none" onchange="importBackup(event)">
         <div style="font-size:11px;color:var(--gray-400);margin-top:8px;line-height:1.5">Exporta tus datos regularmente. Si reseteas el iPad o borras Safari, esto te permite recuperar todo.</div>
       </div></div>
+      <div class="card"><div class="ch"><i class="ti ti-history"></i> Historial del carro para el cliente</div><div class="cb">
+        <div id="hist-est" style="font-size:13px;line-height:1.6;margin-bottom:10px">Apagado.</div>
+        <button class="btn full" id="hist-btn" onclick="histPrender()">Prender el historial</button>
+      </div></div>
       <div class="card"><div class="ch"><i class="ti ti-shield-check"></i> Seguridad de datos</div><div class="cb">
         <div id="seg-estado" style="font-size:12px;line-height:1.7;margin-bottom:10px">Verificando…</div>
         <button class="btn full" onclick="verificarTodo(true)" style="margin-bottom:8px"><i class="ti ti-checkup-list"></i> Verificar ahora (pregunta a la nube)</button>
@@ -517,7 +521,7 @@ textarea{resize:vertical;min-height:52px;line-height:1.5}
 /* VERSIÓN VISIBLE — tiene que cuadrar con `CACHE_V` en sw.js (lo vigila test/version.js).
    Sin esto, la única forma de saber si el iPad ya cogió el código nuevo era adivinar: recargaba
    dos veces y se quedaba con la duda de si habia agarrado. Ahora Ajustes se lo dice de frente. */
-var APP_V='v63';
+var APP_V='v64';
 var MESES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 var DB={ordenes:[],clientes:[],garage:[],gastos:[],suplidores:[],ordenesS:[],inventario:[],serviceParts:{},citas:[],svcsCustom:[],catsCustom:[],tecnicos:[],tecCounter:0,jobsCustom:[],promos:[],roCounter:0,settings:{laborRate:103,shopName:'',shopPhone:'',shopAddress:''}};
 /* (24-nov) Marca del taller: un taller nuevo arranca SIN nombre (antes heredaba 'Pit Stop'). Todo texto
@@ -1414,6 +1418,15 @@ function _maxIdNum(lista,pref){
   });
   return m;
 }
+// Un respaldo hecho por otra persona puede traer codigo escondido en un nombre o en un numero de orden. No se limpia
+// (cambiar un id junta ordenes): se rechaza el archivo entero. 
+// Solo cuenta lo que corre de verdad: una nota que diga "muestra <Bajo>" o un servicio "Goma 15\"" son texto normal.
+var RX_COD=/<\s*\/?\s*(script|iframe|object|embed|link|meta|base|form|style|svg|math)\b|<[a-z][\s\S]*\bon[a-z]+\s*=|<[\s\S]*javascript\s*:/i;
+function respaldoConCodigo(v,k){
+  if(typeof v==='string')return RX_COD.test(v)||(/^(id|roId|ro)$/.test(k||'')&&/["'<>\\`]/.test(v));
+  if(Array.isArray(v))return v.some(function(x){return respaldoConCodigo(x,k);});
+  return !!(v&&typeof v==='object'&&Object.keys(v).some(function(q){return RX_COD.test(q)||respaldoConCodigo(v[q],q);}));
+}
 function normalizarDB(db){
   db=db||{};
   LISTAS_DB.forEach(function(k){if(!Array.isArray(db[k]))db[k]=[];});
@@ -2179,7 +2192,7 @@ async function syncPull(){
     var ins=await c.from('shops').insert({owner:uid,name:(DB.settings&&DB.settings.shopName)||'Taller',data:cloudDataPayload(),rev:1,updated_by:deviceLabel()});
     if(ins&&ins.error){_lastSyncErr=ins.error.message;updSyncStatus('error');return;}
     quitaPend(pend1);ponBase(aj1);
-    _lastPushRev=1;_lastPullAt=Date.now();_lastSyncErr='';schedulePhotoUpload();updSyncStatus('ok');return;
+    _lastPushRev=1;_lastPullAt=Date.now();_lastSyncErr='';schedulePhotoUpload();updSyncStatus('ok');try{histPublicar();}catch(e){}return;
   }
   aplicarRemoto(res.data.data||{},res.data.rev||0);
   _lastPullAt=Date.now();_lastSyncErr='';schedulePhotoUpload();updSyncStatus('ok');
@@ -2187,6 +2200,7 @@ async function syncPull(){
   try{aprobPull();}catch(e){}
   try{tecPull().then(function(){return tecPublicar();}).catch(function(){});}catch(e){}
   if(leePend()&&_syncOn&&!DB._demo){clearTimeout(_syncTimer);_syncTimer=setTimeout(syncPush,1500);}   // habia algo sin subir
+  else try{histPublicar();}catch(e){}   // al abrir o volver el internet: lo que quedo a medias del historial
 }
 // (25-dic) Lo guardado sin senal se quedaba SOLO en el equipo: al volver el internet se bajaba pero no se subia,
 // y salia 'ok'. Todo guardado deja una marca que solo se quita cuando la nube confirma ESE guardado.
@@ -2237,6 +2251,7 @@ async function syncPush(){
   _lastSyncErr='';
   updSyncStatus('ok');
   try{tecPublicar();}catch(e){}   // lo que cambió en una orden asignada le llega al técnico
+  try{histPublicar();}catch(e){}
 }
 function subscribeRealtime(){
   var c=sbReady();if(!c)return;var self=deviceLabel();
@@ -2503,6 +2518,7 @@ function go(p){
   if(p==='clientes')renderClientes();
   if(p==='menu'){MO=[];renderMenuCats();renderMenuSvcs();updMCC();}
   if(p==='finanzas'){renderPL();}
+  try{histEstado();}catch(e){}
   if(p==='historial'){renderHistDia();}
   if(p==='ajustes'){initAjustes();}
   if(p==='inventario'){renderInventario();}
@@ -4280,6 +4296,7 @@ function exportPDF(){
 
   // Output as blob and show share sheet
   var blob=doc.output('blob');
+  if(_pdfMudo){_pdfMudo(blob);return;}   // recibo para el historial del cliente
   _pdfBlob=blob;
   _pdfUrl=URL.createObjectURL(blob);
   _pdfFilename='ShopFlow_'+RO.id+'.pdf';
@@ -5616,6 +5633,7 @@ function openRODetail(roId){
   }
   html+='<button class="btn full" onclick="showVideoScript(\''+o.id+'\')" style="margin-bottom:8px;background:#7C3AED;color:#fff;border-color:#7C3AED"><i class="ti ti-video"></i> Guión de video para el cliente</button>';
   html+='<button class="btn full" onclick="shareStatus(\''+o.id+'\')" style="margin-bottom:8px;background:#0E1116;color:#fff;border-color:#0E1116"><i class="ti ti-link"></i> Compartir estado con cliente</button>';
+  if(DB.settings&&DB.settings.historialOn&&/^[\w-]{1,40}$/.test(o.id)&&o.estado==='pagado'&&!o.devuelta)html+='<div style="display:flex;gap:8px;margin-bottom:8px"><button class="btn full" onclick="histEnlace(\''+o.id+'\')" style="flex:2"><i class="ti ti-history"></i> Historial del carro</button><button class="btn full" onclick="histEnlace(\''+o.id+'\',true)" style="flex:1">Enlace nuevo</button></div>';
   html+='<button class="btn p full" onclick="reExportPDF(\''+o.id+'\')" style="margin-bottom:8px"><i class="ti ti-file-type-pdf"></i> Generar / Ver PDF</button>';
   html+='<button class="btn full" onclick="pedirBorrarRO(\''+o.id+'\')" style="color:var(--red);border-color:var(--red-light)"><i class="ti ti-trash"></i> Mover a la papelera</button>';
   html+='</div>';
@@ -6437,6 +6455,7 @@ function importBackup(e){
   r.onload=function(ev){
     try{
       var imported=JSON.parse(ev.target.result);
+      if(respaldoConCodigo(imported)){alert('Ese archivo trae código escondido y no se abrió. Tus datos siguen igual.');return;}
       var nIn=((imported&&imported.ordenes)||[]).length,nNow=(DB.ordenes||[]).length;
       if(!confirm('¿Reemplazar los datos de este equipo ('+nNow+' órdenes) con el respaldo ('+nIn+' órdenes)? Esto no se puede deshacer.'))return;
       // Los secretos son POR EQUIPO y no viajan en el respaldo: si no los conservamos, importar
@@ -7898,6 +7917,110 @@ async function tecPublicar(forzar){
     _tecPubBusy=false;
     if(_tecPubOtra){_tecPubOtra=false;setTimeout(function(){tecPublicar();},300);}
   }
+}
+/* HISTORIAL DEL CARRO para el cliente (VIN + telefono, o enlace privado con sus recibos). Apagado hasta que el dueno lo prenda
+   (settings.historialOn). Se manda la lista COMPLETA y el servidor la toma como la verdad: una orden reabierta,
+   devuelta o en la papelera desaparece sola. La lista NUNCA lleva nombre, precio, notas ni lo que el cliente rechazo. */
+// La orden ENTERA menos fotos y marcas internas (_x): lo que cambie en el papel cambia la huella. Con los campos en
+// orden fijo, porque la nube los reordena y dos equipos sacarian huellas distintas de la misma orden.
+function histCanon(v){
+  if(Array.isArray(v))return '['+v.map(histCanon).join(',')+']';
+  if(v&&typeof v==='object')return '{'+Object.keys(v).filter(function(k){return k[0]!=='_'&&k!=='fotos'&&v[k]!=null;}).sort().map(function(k){return JSON.stringify(k)+':'+histCanon(v[k]);}).join(',')+'}';
+  return JSON.stringify(v==null?null:typeof v==='string'&&v.normalize?v.normalize('NFC'):v);
+}
+function histHuella(o){var c=histCanon(o);return hash32(c)+'-'+hash32('2'+c.split('').reverse().join(''))+'-'+c.length;}
+/* El recibo de una orden guardada, sin abrir la ventana de compartir. Devuelve el PDF en base64 o ''. */
+async function histPDF(o){
+  if(typeof window.jspdf==='undefined')return '';
+  var blob=null;_pdfMudo=function(b){blob=b;};
+  try{reExportPDF(o.id);}finally{_pdfMudo=null;}
+  if(!blob)return '';
+  return new Promise(function(ok){var r=new FileReader();r.onload=function(){ok(String(r.result).split(',')[1]||'');};r.onerror=function(){ok('');};r.readAsDataURL(blob);});
+}
+/* El servidor dice que recibos le faltan y aqui se hacen y suben. Si algo falla (sin senal, sesion vencida), siguen
+   faltando y se reintenta en la proxima sincronizacion: no hay lista propia que se pueda perder. */
+async function histCompletar(s,faltan){
+  _histFaltan=faltan.length;
+  for(var i=0;i<faltan.length;i++){
+    var o=(DB.ordenes||[]).find(function(x){return x.id===faltan[i];});if(!o||o.estado!=='pagado'||o.devuelta)continue;
+    var h=histHuella(o),pdf='';if(_histGrande[o.id]===h)continue;
+    try{pdf=await histPDF(o);}catch(e){console.warn('recibo',o.id,e&&e.message);}
+    if(!pdf||histHuella(o)!==h)continue;
+    if(pdf.length>4000000){_histGrande[o.id]=h;console.warn('recibo',o.id,'pasa de 4 MB');continue;}
+    var r=await s.c.rpc('historial_subir_recibo',{p_ro:o.id,p_h:h,p_pdf:pdf});
+    if(!r.error&&r.data&&r.data.ok)_histFaltan--;else console.warn('recibo',o.id,(r.error&&r.error.message)||(r.data&&r.data.err));
+  }
+}
+// La fecha del calendario de aqui. 'AAAA-MM-DD' va tal cual: pasada por Date sale un dia antes en Puerto Rico
+function histFecha(x){
+  var m=/^(\d{4}-\d{2}-\d{2})$/.exec(String(x||''));if(m)return m[1];
+  var d=new Date(x||'');if(isNaN(d))return '';var p=function(n){return ('0'+n).slice(-2);};return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate());
+}
+// El nombre del trabajo lo escribe una persona: fuera precios y telefonos que se hayan colado
+function histTexto(x){return String(x||'').replace(/\$\s*\d[\d,.]*|\d[\d,.]*\s*(?:usd|d[oó]lares|pesos)\b/gi,'').replace(/\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g,'').replace(/\s{2,}/g,' ').replace(/[\s\u2014-]+$/,'').trim().slice(0,120);}
+function histFilas(ordenes){
+  return (ordenes||[]).filter(function(o){return o&&/^[\w-]{1,40}$/.test(o.id)&&o.estado==='pagado'&&!o.devuelta;}).map(function(o){
+    var v=o.vehiculo||{},vin=String(v.vin||'').toUpperCase().replace(/[^A-Z0-9]/g,''),tel=String(o.tel||'').replace(/\D/g,'');
+    var fe=histFecha(o.fecha)||histFecha(o.pagadoFecha),mi=parseInt(String(v.odoOut||v.odoIn||'').replace(/[^\d.]/g,''),10);
+    var tr=(o.servicios||[]).map(function(x){return histTexto(x&&(x.n||x.nombre));}).filter(Boolean).slice(0,60);
+    if(!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin)||tel.length<10||!fe||!tr.length)return null;
+    return {ro:String(o.id).slice(0,40),vin:vin,tel:tel.slice(-10),vehiculo:[v.make,v.model,v.year].filter(Boolean).join(' ').slice(0,60),
+      fecha:fe,millas:mi>0&&mi<=2000000?mi:null,trabajos:tr,h:histHuella(o)};
+  }).filter(Boolean);
+}
+var _histCola=Promise.resolve(false),_histFaltan=0,_histErr='',_pdfMudo=null,_histGrande={};
+var HIST_PAG='https://robert30z.github.io/ShopFlow/historial/';
+// Una detras de otra: quien llama espera SU turno completo, recibos incluidos
+function histPublicar(){_histCola=_histCola.then(_histPub,_histPub);return _histCola;}
+async function _histPub(){
+  if(DB._demo)return false;
+  var ult='';try{ult=localStorage.getItem('sf_hist_pub')||'';}catch(e){}
+  if(!(DB.settings&&DB.settings.historialOn)&&!ult)return true;
+  try{
+    var s=await _tecSesion();if(!s){_histErr='sin sesion';return false;}
+    // Despues de esperar la sesion: otro equipo pudo apagarlo mientras tanto. De aqui a la llamada no hay esperas
+    var on=!!(DB.settings&&DB.settings.historialOn);
+    // Con cambios sin subir, la lista no seria la de esa version: espera a la proxima subida, que vuelve a llamar aqui
+    if(leePend()){_histErr='hay cambios sin subir a la nube';return false;}
+    var rev=_lastPushRev,filas=on?histFilas(DB.ordenes):[],h=s.uid+'|'+rev+'|'+hash32(JSON.stringify([on,filas]));
+    if(ult===h&&!_histFaltan)return true;
+    var r=await s.c.rpc('historial_publicar',{p_filas:filas,p_activo:on,p_rev:rev});
+    if(r.error||!r.data||r.data.ok!==true){_histErr=(r.error&&r.error.message)||(r.data&&r.data.err)||'sin respuesta';console.warn('historial',_histErr);return false;}
+    _histErr='';
+    if(on)await histCompletar(s,r.data.faltan||[]);else _histFaltan=0;
+    try{localStorage.setItem('sf_hist_pub',_histFaltan>0?'faltan':h);}catch(e){}   // con recibos pendientes se vuelve a preguntar, aun despues de recargar
+    return true;
+  }catch(e){_histErr=String((e&&e.message)||e);console.warn('historial',_histErr);return false;}
+  finally{histEstado();}
+}
+function histEstado(){
+  var el=document.getElementById('hist-est');if(!el)return;
+  var on=!!(DB.settings&&DB.settings.historialOn),b=document.getElementById('hist-btn');
+  if(b)b.textContent=on?'Apagar el historial':'Prender el historial';
+  if(!on){el.textContent='Apagado. Ningún cliente puede ver su historial.';return;}
+  var f=histFilas(DB.ordenes).length,t=(DB.ordenes||[]).filter(function(o){return o&&o.estado==='pagado'&&!o.devuelta;}).length;
+  el.textContent=_histErr?'No se pudo actualizar: '+_histErr+'. Se intenta otra vez al sincronizar.':
+    'Prendido. '+f+' de '+t+' órdenes pagadas salen en el historial.'+(t>f?' A las demás les falta el VIN, el teléfono o el trabajo.':'')+(_histFaltan>0?' Faltan '+_histFaltan+' recibos por subir.':'');
+}
+async function histPrender(){
+  if(DB._demo){alert('En la demostración no se publica nada.');return;}
+  var on=!!DB.settings.historialOn;
+  if(!confirm(on?'¿Apagar el historial?\n\nLos enlaces dejan de abrir al momento. Si lo prendes otra vez, vuelven a servir.'
+    :'¿Prender el historial?\n\nCada cliente podrá ver los trabajos de su carro con el VIN y su teléfono, y bajar sus recibos con su enlace privado.'))return;
+  try{localStorage.setItem('sf_hist_pub','cambio');}catch(e){}   // que apague aunque este aparato nunca haya publicado
+  DB.settings.historialOn=!on;if(!saveDB()){DB.settings.historialOn=on;return;}
+  histEstado();await syncPush();var ok=await histPublicar();
+  if(!ok)alert('No se pudo cambiar en la nube todavía ('+(_histErr||'sin conexión')+').\n\nSe intenta otra vez al sincronizar.');
+}
+async function histEnlace(roId,nuevo){
+  var o=(DB.ordenes||[]).find(function(x){return x.id===roId;});if(!o)return;
+  if(!histFilas([o]).length){alert('Esta orden no sale en el historial.\n\nTiene que estar pagada y tener el VIN completo, el teléfono y al menos un trabajo.');return;}
+  if(nuevo&&!confirm('¿Hacer un enlace nuevo para este carro?\n\nEl enlace viejo deja de abrir al momento.'))return;
+  var r=null;try{var s=await _tecSesion();if(s)r=await s.c.rpc('historial_token',{p_ro:roId,p_nuevo:!!nuevo});}catch(e){}
+  if(!r||r.error||!r.data||!r.data.ok){alert('No pude buscar el enlace. Revisa la conexión y que el historial esté prendido en Ajustes.');return;}
+  var url=HIST_PAG+'#k='+r.data.token;
+  bita('historial-enlace',roId,nuevo?'enlace nuevo, el viejo ya no abre':'enlace consultado');
+  prompt('Enlace privado de '+(o.cliente||'este cliente')+'. Cópialo y mándaselo SOLO a esa persona:',url);
 }
 // Baja lo que mandó el técnico y lo mete en la orden. Idempotente: las fotos no se repiten.
 var _tecPullBusy=false,_tecPullOtra=false;
