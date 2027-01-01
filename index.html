@@ -521,7 +521,7 @@ textarea{resize:vertical;min-height:52px;line-height:1.5}
 /* VERSIÓN VISIBLE — tiene que cuadrar con `CACHE_V` en sw.js (lo vigila test/version.js).
    Sin esto, la única forma de saber si el iPad ya cogió el código nuevo era adivinar: recargaba
    dos veces y se quedaba con la duda de si habia agarrado. Ahora Ajustes se lo dice de frente. */
-var APP_V='v64';
+var APP_V='v65';
 var MESES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 var DB={ordenes:[],clientes:[],garage:[],gastos:[],suplidores:[],ordenesS:[],inventario:[],serviceParts:{},citas:[],svcsCustom:[],catsCustom:[],tecnicos:[],tecCounter:0,jobsCustom:[],promos:[],roCounter:0,settings:{laborRate:103,shopName:'',shopPhone:'',shopAddress:''}};
 /* (24-nov) Marca del taller: un taller nuevo arranca SIN nombre (antes heredaba 'Pit Stop'). Todo texto
@@ -2739,11 +2739,12 @@ function estPDF(id){
   doc.text(estEtq(e)+' · '+new Date(e.fecha).toLocaleDateString('es-PR',{day:'numeric',month:'long',year:'numeric'}),W-M,21,{align:'right'});
   y=44;doc.setTextColor(26,26,26);doc.setFont(undefined,'bold');doc.setFontSize(15);doc.text('Estimado de reparación',M,y);
   // Datos en gris con borde rojo
-  y+=6;doc.setFillColor(244,244,244);doc.rect(M,y,W-2*M,22,'F');doc.setFillColor(215,25,32);doc.rect(M,y,1.2,22,'F');
-  function dato(lbl,val,x,yy){doc.setFontSize(7);doc.setTextColor(102,102,102);doc.text(lbl.toUpperCase(),x,yy);doc.setFontSize(9.5);doc.setTextColor(26,26,26);doc.text(doc.splitTextToSize(String(val||'—'),W/2-M-8)[0],x,yy+4.5);}
-  dato('Cliente',e.cliente,M+6,y+6);dato('Vehículo',[v.year,v.make,v.model].filter(Boolean).join(' '),W/2+2,y+6);
-  dato('VIN',v.vin,M+6,y+15);dato('Millaje',v.odo?Number(estNum(v.odo)).toLocaleString('en-US'):'',W/2+2,y+15);
-  y+=30;
+  function dato(lbl,val,x,yy){doc.setFontSize(7);doc.setTextColor(102,102,102);doc.text(lbl.toUpperCase(),x,yy);doc.setFontSize(9.5);doc.setTextColor(26,26,26);doc.text(doc.splitTextToSize(String(val),W/2-M-8)[0],x,yy+4.5);}
+  var datos=[['Cliente',e.cliente],['Vehículo',[v.year,v.make,v.model].filter(Boolean).join(' ')],['VIN',v.vin],['Millaje',pdfMillas(v.odo)]].filter(function(d){return String(d[1]||'').trim();});
+  var dH=4+Math.max(1,Math.ceil(datos.length/2))*9;
+  y+=6;doc.setFillColor(244,244,244);doc.rect(M,y,W-2*M,dH,'F');doc.setFillColor(215,25,32);doc.rect(M,y,1.2,dH,'F');
+  datos.forEach(function(d,k){dato(d[0],d[1],k%2?W/2+2:M+6,y+6+Math.floor(k/2)*9);});
+  y+=dH+8;
   function titulo(s){doc.setFont(undefined,'bold');doc.setFontSize(9.5);doc.setTextColor(215,25,32);doc.text(s.toUpperCase(),M,y);y+=5;doc.setTextColor(26,26,26);doc.setFont(undefined,'normal');doc.setFontSize(9.5);}
   function nuevaPag(h){if(y+h>270){doc.addPage();y=18;}}
   if((e.hallazgo||'').trim()){
@@ -2758,23 +2759,24 @@ function estPDF(id){
   y+=2;doc.setDrawColor(17,17,17);doc.setLineWidth(0.5);doc.line(M,y,W-M,y);y+=5;doc.setLineWidth(0.2);
   (e.items||[]).forEach(function(it){
     var tt=estItemTot(it),ls=doc.splitTextToSize(it.n||'Trabajo',cX[1]-cX[0]-30),nota=it.nota?doc.splitTextToSize(it.nota,cX[1]-cX[0]-30):[];
-    nuevaPag(ls.length*4.4+nota.length*3.8+5);
-    doc.setFont(undefined,'normal');doc.setFontSize(9.5);doc.setTextColor(26,26,26);doc.text(ls,cX[0],y);
-    doc.text('$'+tt.labor.toFixed(2),cX[1],y,{align:'right'});doc.text('$'+tt.piezas.toFixed(2),cX[2],y,{align:'right'});doc.text('$'+tt.total.toFixed(2),cX[3],y,{align:'right'});
-    var yy=y+ls.length*4.4;
-    if(nota.length){doc.setFontSize(8);doc.setTextColor(102,102,102);doc.text(nota,cX[0],yy-0.6);yy+=nota.length*3.8;}
-    y=yy+1.5;doc.setDrawColor(226,226,226);doc.line(M,y,W-M,y);y+=5;
+    nuevaPag(Math.min(ls.length,8)*4.4+Math.min(nota.length,4)*3.8+5);
+    doc.setFont(undefined,'normal');doc.setFontSize(9.5);doc.setTextColor(26,26,26);
+    doc.text('$'+pdfMil(tt.labor),cX[1],y,{align:'right'});doc.text('$'+pdfMil(tt.piezas),cX[2],y,{align:'right'});doc.text('$'+pdfMil(tt.total),cX[3],y,{align:'right'});
+    ls.forEach(function(l){nuevaPag(0.5);doc.setFontSize(9.5);doc.setTextColor(26,26,26);doc.text(l,cX[0],y);y+=4.4;});
+    nota.forEach(function(l){nuevaPag(0.5);doc.setFontSize(8);doc.setTextColor(102,102,102);doc.text(l,cX[0],y-0.6);y+=3.8;});
+    y+=1.5;doc.setDrawColor(226,226,226);doc.line(M,y,W-M,y);y+=5;
   });
   nuevaPag(t.cred>0?46:30);
   function fila(lbl,val,bold){doc.setFont(undefined,bold?'bold':'normal');doc.setFontSize(bold?12:9.5);doc.setTextColor(bold?17:68,bold?17:68,bold?17:68);doc.text(lbl,cX[2]-6,y,{align:'right'});doc.text(val,cX[3],y,{align:'right'});y+=bold?0:5.5;}
-  fila('Subtotal','$'+t.sub.toFixed(2));
-  fila('IVU 11.5%','$'+t.ivu.toFixed(2));
+  fila('Subtotal','$'+pdfMil(t.sub));
+  fila('IVU 11.5%','$'+pdfMil(t.ivu));
   doc.setDrawColor(17,17,17);doc.setLineWidth(0.5);doc.line(M,y-2,W-M,y-2);doc.setLineWidth(0.2);y+=4;
-  fila('Total estimado','$'+t.total.toFixed(2),true);
-  if(t.cred>0){y+=7;fila(estDiagLbl(e,t),'-$'+t.cred.toFixed(2));y+=1.5;fila('Queda por pagar','$'+t.queda.toFixed(2),true);}
+  fila('Total estimado','$'+pdfMil(t.total),true);
+  if(t.cred>0){y+=7;fila(estDiagLbl(e,t),'-$'+pdfMil(t.cred));y+=1.5;fila('Queda por pagar','$'+pdfMil(t.queda),true);}
   y+=9;
+  y=pdfEstado(doc,reciboExtra({rec:e.rec}),'Cómo está tu carro',M,W,y,270);
   var notas=['Es un estimado. El precio de las piezas puede variar según la disponibilidad en la tienda; si cambia, se le avisa antes de proceder.',
-    'Puede aprobar todos los trabajos o solo algunos.'+(estNum(e.diag)>0?' Si no aprueba ninguno, no debe nada más: el diagnóstico de $'+estNum(e.diag).toFixed(2)+' ya está pagado.':''),
+    'Puede aprobar todos los trabajos o solo algunos.'+(estNum(e.diag)>0?' Si no aprueba ninguno, no debe nada más: el diagnóstico de $'+pdfMil(estNum(e.diag))+' ya está pagado.':''),
     'Garantía en piezas suplidas por el taller: 30 días o 1,000 millas, lo que ocurra primero, en la pieza y la mano de obra, más la garantía del fabricante de la pieza.'];
   if((e.notas||'').trim())notas.unshift(e.notas.trim());
   doc.setDrawColor(221,221,221);doc.line(M,y-4,W-M,y-4);
@@ -2787,7 +2789,7 @@ function estPDF(id){
     doc.setFont(undefined,'bold');doc.setTextColor(255,255,255);doc.text(nom||'',M,291.5);
     doc.setFont(undefined,'normal');doc.setTextColor(207,207,207);if(tel)doc.text('WhatsApp '+tel,W-M,291.5,{align:'right'});}
   var fname=(nom?nom.replace(/[^A-Za-z0-9]+/g,'')+'_':'')+'Estimado_'+(e.num||'')+'.pdf';
-  bita('estimado-pdf',e.id,(e.cliente||'')+' · $'+t.total.toFixed(2));
+  bita('estimado-pdf',e.id,(e.cliente||'')+' · $'+pdfMil(t.total));
   sharePDFDoc(doc,fname,estEtq(e));
   return doc;
 }
@@ -4082,6 +4084,55 @@ function nuevoPDF(){
   return doc;
 }
 
+// Dinero del PDF con coma en los miles, y el millaje igual. Lo que no es numero sale tal cual lo escribieron.
+function pdfMil(n){var x=Number(n).toFixed(2).split('.');if(x.length<2)return x[0];return x[0].replace(/\B(?=(\d{3})+$)/g,',')+'.'+x[1];}
+function pdfMillas(x){var t=String(x==null?'':x).trim(),d=t.replace(/,/g,'');return /^(\d+|\d{1,3}(,\d{3})+)$/.test(t)?String(Number(d)).replace(/\B(?=(\d{3})+$)/g,','):t;}
+/* (1-ene) Lo opcional del recibo vive en `o.rec`: {visita, pasos:{'0':[..]}, medidas:[{n,a,d}], imgs:[{id,t}],
+   ahora:[], pronto:[], bien:[], prox, porque}. Entra limpio o no entra: un dato malo nunca puede tumbar el recibo.
+   Las fotos se buscan por id en las de la orden (`imgs` y no `fotos`: la huella del historial se salta todo lo que se
+   llame `fotos`). La que no se pueda leer se cuenta en `faltan` y se avisa. */
+function reciboExtra(o){
+  var x=o&&o.rec&&typeof o.rec==='object'?o.rec:{};
+  function txt(v){return typeof v==='string'||typeof v==='number'?String(v).trim():'';}
+  function lista(v){return Array.isArray(v)?v.map(txt).filter(Boolean):[];}
+  var out={faltan:0,sobran:0,visita:x.visita===true,pasos:{},medidas:[],fotos:[],ahora:lista(x.ahora),pronto:lista(x.pronto),bien:lista(x.bien),prox:txt(x.prox),porque:txt(x.porque)};
+  if(x.pasos&&typeof x.pasos==='object')Object.keys(x.pasos).forEach(function(k){out.pasos[k]=lista(x.pasos[k]);});
+  (Array.isArray(x.medidas)?x.medidas:[]).forEach(function(m){if(m&&txt(m.n))out.medidas.push({n:txt(m.n),a:txt(m.a),d:txt(m.d)});});
+  (Array.isArray(x.imgs)?x.imgs:[]).forEach(function(f){
+    if(!f||!f.id)return;
+    if(out.fotos.length>=4){out.sobran++;return;}
+    var g=(Array.isArray(o.fotos)?o.fotos:[]).find(function(z){return z&&z.id===f.id;}),src=g?fotoSrc(g):'';
+    var m=/^data:image\/(jpe?g|png);base64,/i.exec(src),p=null;
+    if(m&&src.length<900000)try{p=nuevoPDF().getImageProperties(src);}catch(e){}   // 4 fotos mas grandes que eso no caben en el historial del cliente
+    if(p&&p.width>0&&p.height>0)out.fotos.push({src:src,tipo:/png/i.test(m[1])?'PNG':'JPEG',w:p.width,h:p.height,t:txt(f.t).replace(/\s+/g,' ')});
+    else out.faltan++;
+  });
+  return out;
+}
+// Las fotos del recibo que todavia no estan en memoria (recien abierta la app viven en el equipo o en la nube)
+function reciboFotosPend(o){
+  var ids=((o&&o.rec&&Array.isArray(o.rec.imgs))?o.rec.imgs:[]).map(function(f){return f&&f.id;});
+  return (Array.isArray(o&&o.fotos)?o.fotos:[]).filter(function(f){return f&&ids.indexOf(f.id)>=0&&fotoIsRef(f)&&!_photoCache[f.id];});
+}
+// AHORA / PRONTO / BIEN: lo usan el recibo y el estimado. Devuelve la y donde termino.
+function pdfEstado(doc,rec,tit,M,W,y,lim){
+  if(!(rec.ahora.length||rec.pronto.length||rec.bien.length))return y;
+  var filas=[];
+  rec.ahora.forEach(function(t){filas.push(/^nada urgente/i.test(t)?['AHORA',t,120,120,120]:['AHORA',t,184,16,27]);});   // 'Nada urgente' solo si alguien lo escribio: nunca se afirma solo
+  rec.pronto.forEach(function(t){filas.push(['PRONTO',t,138,90,0]);});rec.bien.forEach(function(t){filas.push(['BIEN',t,47,107,28]);});
+  doc.setFont(undefined,'normal');doc.setFontSize(9.5);
+  filas.forEach(function(g,k){
+    doc.setFont(undefined,'normal');doc.setFontSize(9.5);var ls=doc.splitTextToSize(g[1],W-2*M-30);
+    if(y+(k?0:11)+Math.min(ls.length*4.4,60)+4>lim){doc.addPage();y=18;}
+    if(!k){y+=2;doc.setFont(undefined,'bold');doc.setTextColor(215,25,32);doc.text(tit.toUpperCase(),M,y);y+=7;}
+    doc.setFillColor(g[2],g[3],g[4]);doc.rect(M,y-3.8,22,5.4,'F');doc.setFont(undefined,'bold');doc.setFontSize(8);doc.setTextColor(255,255,255);doc.text(g[0],M+11,y,{align:'center'});
+    doc.setFont(undefined,'normal');doc.setFontSize(9.5);doc.setTextColor(26,26,26);
+    ls.forEach(function(l,n){if(n){y+=4.4;if(y>lim){doc.addPage();y=18;}}doc.text(l,M+28,y);});
+    y+=3;doc.setDrawColor(226,226,226);doc.line(M,y,W-M,y);y+=5.5;
+  });
+  return y+1;
+}
+
 function exportPDF(){
   if(typeof window.jspdf==='undefined'){alert('PDF cargando...');return;}
   if(!RO.cliente){alert('Completa datos del cliente.');return;}
@@ -4101,13 +4152,15 @@ function exportPDF(){
   doc.text(RO.id+' · '+new Date(RO.fecha).toLocaleDateString('es-PR',{day:'numeric',month:'long',year:'numeric'}),W-M,21,{align:'right'});
   y=44;doc.setTextColor(26,26,26);doc.setFont(undefined,'bold');doc.setFontSize(15);doc.text('Recibo de servicio',M,y);
   // Datos en gris con borde rojo (3 filas: el recibo lleva telefono, tablilla y odometro)
-  y+=6;doc.setFillColor(244,244,244);doc.rect(M,y,W-2*M,31,'F');doc.setFillColor(215,25,32);doc.rect(M,y,1.2,31,'F');
-  function dato(lbl,val,x,yy){doc.setFontSize(7);doc.setTextColor(102,102,102);doc.text(lbl.toUpperCase(),x,yy);doc.setFontSize(9.5);doc.setTextColor(26,26,26);doc.text(doc.splitTextToSize(String(val||'—'),W/2-M-8)[0],x,yy+4.5);}
-  var odo=(v.odoIn||v.odoOut)?((v.odoIn||'—')+' -> '+(v.odoOut||'—')+' mi'):'';
-  dato('Cliente',RO.cliente,M+6,y+6);dato('Vehículo',[v.year,v.make,v.model].filter(Boolean).join(' '),W/2+2,y+6);
-  dato('Teléfono',RO.tel,M+6,y+15);dato('Tablilla',String(v.tag||'').toUpperCase(),W/2+2,y+15);
-  dato('Millaje',odo,M+6,y+24);dato('VIN',v.vin,W/2+2,y+24);
-  y+=39;
+  // (1-ene) Solo salen los datos que se saben: una rayita en la tablilla o en el millaje de salida se ve a medio hacer.
+  function dato(lbl,val,x,yy){doc.setFontSize(7);doc.setTextColor(102,102,102);doc.text(lbl.toUpperCase(),x,yy);doc.setFontSize(9.5);doc.setTextColor(26,26,26);doc.text(doc.splitTextToSize(String(val),W/2-M-8)[0],x,yy+4.5);}
+  var mi1=pdfMillas(v.odoIn),mi2=pdfMillas(v.odoOut);
+  var odo=mi1&&mi2&&mi1!==mi2?mi1+' -> '+mi2+' mi':((mi2||mi1)?(mi2||mi1)+' mi':'');
+  var datos=[['Cliente',RO.cliente],['Vehículo',[v.year,v.make,v.model].filter(Boolean).join(' ')],['Teléfono',RO.tel],['Tablilla',String(v.tag||'').toUpperCase()],['Millaje',odo],['VIN',v.vin]].filter(function(d){return String(d[1]||'').trim();});
+  var dH=4+Math.ceil(datos.length/2)*9;
+  y+=6;doc.setFillColor(244,244,244);doc.rect(M,y,W-2*M,dH,'F');doc.setFillColor(215,25,32);doc.rect(M,y,1.2,dH,'F');
+  datos.forEach(function(d,k){dato(d[0],d[1],k%2?W/2+2:M+6,y+6+Math.floor(k/2)*9);});
+  y+=dH+8;
   var tl=tecLinea(RO);if(tl){doc.setFontSize(9);doc.setTextColor(26,26,26);doc.text(doc.splitTextToSize('Trabajo hecho por: '+tl,W-2*M)[0],M,y-2);y+=6;}
   function titulo(s){doc.setFont(undefined,'bold');doc.setFontSize(9.5);doc.setTextColor(215,25,32);doc.text(s.toUpperCase(),M,y);y+=5;doc.setTextColor(26,26,26);doc.setFont(undefined,'normal');doc.setFontSize(9.5);}
   function nuevaPag(h){if(y+h>276){doc.addPage();y=18;}}
@@ -4115,14 +4168,18 @@ function exportPDF(){
     nuevaPag(15);titulo('Lo que nos dijo el cliente');
     doc.splitTextToSize(RO.queja.trim(),W-2*M).forEach(function(l){nuevaPag(5);doc.text(l,M,y);y+=4.6;});y+=4;
   }
-  titulo('Trabajos realizados');
   var cX=[M,W-M-72,W-M-36,W-M];
-  doc.setFont(undefined,'bold');doc.setFontSize(7.5);doc.setTextColor(102,102,102);
-  doc.text('TRABAJO',cX[0],y);doc.text('MANO DE OBRA',cX[1],y,{align:'right'});doc.text('PIEZAS',cX[2],y,{align:'right'});doc.text('TOTAL',cX[3],y,{align:'right'});
-  y+=2;doc.setDrawColor(17,17,17);doc.setLineWidth(0.5);doc.line(M,y,W-M,y);y+=5;doc.setLineWidth(0.2);
+  function encabezado(){
+    doc.setFont(undefined,'bold');doc.setFontSize(7.5);doc.setTextColor(102,102,102);
+    doc.text('TRABAJO',cX[0],y);doc.text('MANO DE OBRA',cX[1],y,{align:'right'});doc.text('PIEZAS',cX[2],y,{align:'right'});doc.text('TOTAL',cX[3],y,{align:'right'});
+    y+=2;doc.setDrawColor(17,17,17);doc.setLineWidth(0.5);doc.line(M,y,W-M,y);y+=5;doc.setLineWidth(0.2);
+  }
+  function pagTabla(h){if(y+h>276){doc.addPage();y=18;encabezado();}}
+  nuevaPag(38);titulo('Trabajos realizados');encabezado();
 
   var sub=0;
-  RO.servicios.forEach(function(s){
+  var rec=reciboExtra(RO);
+  RO.servicios.forEach(function(s,si){
     var svcAmt=(s.ep||0)*(s.qty||1);
     var laborAmt=(parseFloat(s.laborHours)||0)*rate;
     var partsAmt=(s.parts||[]).reduce(function(ps,p){return ps+(p.sellPrice*p.qty);},0);
@@ -4131,23 +4188,28 @@ function exportPDF(){
     var ls=doc.splitTextToSize(s.n+(s.qty>1?' ×'+s.qty:''),cX[1]-cX[0]-30);
     // Detalle debajo del trabajo: horas, y cada pieza con su numero y su garantia (el papel que el cliente guarda)
     var det=[];
-    if(svcAmt>0&&laborAmt>0)det.push(['Servicio: $'+svcAmt.toFixed(2),false]);
-    if(laborAmt>0)det.push(['Mano de obra: '+(parseFloat(s.laborHours)||0)+' h x $'+rate+'/h = $'+laborAmt.toFixed(2),false]);
+    if(svcAmt>0&&laborAmt>0)det.push(['Servicio: $'+pdfMil(svcAmt),false]);
+    if(laborAmt>0)det.push(['Mano de obra: '+(parseFloat(s.laborHours)||0)+' h x $'+rate+'/h = $'+pdfMil(laborAmt),false]);
     (s.parts||[]).forEach(function(p){
-      det.push(['Pieza: '+p.name+(p.qty>1?' x'+p.qty:'')+(p.partNum?'  #'+p.partNum:'')+'  $'+(p.sellPrice*p.qty).toFixed(2),false]);
+      det.push(['Pieza: '+p.name+(p.qty>1?' x'+p.qty:'')+(p.partNum?'  #'+p.partNum:'')+'  $'+pdfMil(p.sellPrice*p.qty),false]);
       var gt=textoGarantiaPieza(p);
       if(gt)det.push(['Garantía: '+gt.replace('🛡 ','')+(p.receipt?'  ·  Invoice '+p.receipt:''),true]);
     });
+    (rec.pasos[si]||[]).forEach(function(x,k){det.push([(k+1)+'. '+x,false]);});
     var detW=[];doc.setFontSize(8);det.forEach(function(d){doc.splitTextToSize(d[0],cX[1]-cX[0]-30).forEach(function(w){detW.push([w,d[1]]);});});
-    nuevaPag(ls.length*4.4+detW.length*3.8+5);
-    doc.setFont(undefined,'normal');doc.setFontSize(9.5);doc.setTextColor(26,26,26);doc.text(ls,cX[0],y);
-    doc.text('$'+(svcAmt+laborAmt).toFixed(2),cX[1],y,{align:'right'});doc.text('$'+partsAmt.toFixed(2),cX[2],y,{align:'right'});doc.text('$'+lineTotal.toFixed(2),cX[3],y,{align:'right'});
-    var yy=y+ls.length*4.4;
-    detW.forEach(function(d){doc.setFontSize(8);if(d[1]){doc.setFont(undefined,'bold');doc.setTextColor(20,110,60);}else{doc.setFont(undefined,'normal');doc.setTextColor(102,102,102);}doc.text(d[0],cX[0],yy-0.6);yy+=3.8;});
+    pagTabla(Math.min(ls.length,8)*4.4+Math.min(detW.length,3)*3.8+3);   // el trabajo arranca con su detalle pegado; si el detalle es largo sigue en la otra hoja
+    doc.setFont(undefined,'normal');doc.setFontSize(9.5);doc.setTextColor(26,26,26);
+    doc.text('$'+pdfMil(svcAmt+laborAmt),cX[1],y,{align:'right'});doc.text('$'+pdfMil(partsAmt),cX[2],y,{align:'right'});doc.text('$'+pdfMil(lineTotal),cX[3],y,{align:'right'});
+    ls.forEach(function(l){pagTabla(0.5);doc.setFont(undefined,'normal');doc.setFontSize(9.5);doc.setTextColor(26,26,26);doc.text(l,cX[0],y);y+=4.4;});
+    detW.forEach(function(d){pagTabla(0.5);doc.setFontSize(8);if(d[1]){doc.setFont(undefined,'bold');doc.setTextColor(20,110,60);}else{doc.setFont(undefined,'normal');doc.setTextColor(102,102,102);}doc.text(d[0],cX[0],y-0.6);y+=3.8;});
     doc.setFont(undefined,'normal');
-    y=yy+1.5;doc.setDrawColor(226,226,226);doc.line(M,y,W-M,y);y+=5;sub+=lineTotal;
+    y+=1.5;doc.setDrawColor(226,226,226);doc.line(M,y,W-M,y);y+=5;sub+=lineTotal;
   });
 
+  if(rec.visita){
+    nuevaPag(14);doc.setFont(undefined,'normal');doc.setFontSize(9.5);doc.setTextColor(26,26,26);doc.text('Visita a domicilio',cX[0],y);doc.text('$0.00',cX[3],y,{align:'right'});
+    doc.setFontSize(8);doc.setTextColor(102,102,102);doc.text('Incluida en este trabajo',cX[0],y+3.8);y+=5.9;doc.setDrawColor(226,226,226);doc.line(M,y,W-M,y);y+=5;
+  }
   // Totals
   // La factura sale de `dineroRO`, la MISMA función que la pantalla y el link del cliente.
   var disc=RO.descuento||0;
@@ -4157,23 +4219,23 @@ function exportPDF(){
   var totalFinal=_pm.total;
   nuevaPag(34);
   function fila(lbl,val,bold){doc.setFont(undefined,bold?'bold':'normal');doc.setFontSize(bold?12:9.5);doc.setTextColor(bold?17:68,bold?17:68,bold?17:68);doc.text(lbl,cX[2]-6,y,{align:'right'});doc.text(val,cX[3],y,{align:'right'});y+=bold?0:5.5;}
-  fila('Subtotal','$'+sub.toFixed(2));
-  if(sinCargo(RO)){fila(motivoSinCargo(RO),'- $'+sub.toFixed(2));}
+  fila('Subtotal','$'+pdfMil(sub));
+  if(sinCargo(RO)){fila(motivoSinCargo(RO),'- $'+pdfMil(sub));}
   else if(_pm.manual&&Math.abs(_pm.ajuste)>=0.005){
     // El renglón que hace que la factura CUADRE cuando el precio se acordó redondo.
     // Solo se dice 'IVU incluido' cuando el ajuste es EXACTAMENTE el IVU (total redondo = subtotal). Un descuento negociado sigue saliendo como ajuste (Codex 28-nov).
-    fila((_pm.ajuste<0&&Math.abs(_pm.ajuste+ivu)<0.02)?'Precio redondo acordado (IVU incluido)':'Ajuste acordado con el cliente',(_pm.ajuste<0?'- $':'+ $')+Math.abs(_pm.ajuste).toFixed(2));
+    fila((_pm.ajuste<0&&Math.abs(_pm.ajuste+ivu)<0.02)?'Precio redondo acordado (IVU incluido)':'Ajuste acordado con el cliente',(_pm.ajuste<0?'- $':'+ $')+pdfMil(Math.abs(_pm.ajuste)));
   }
-  else if(discAmt>0){fila('Descuento'+(RO.descTipo==='$'?'':' ('+disc+'%)'),'- $'+discAmt.toFixed(2));}
-  if(_pm.diagAmt>0)fila(diagLbl(RO),'- $'+_pm.diagAmt.toFixed(2));
-  fila('IVU 11.5%','$'+ivu.toFixed(2));
+  else if(discAmt>0){fila('Descuento'+(RO.descTipo==='$'?'':' ('+disc+'%)'),'- $'+pdfMil(discAmt));}
+  if(_pm.diagAmt>0)fila(diagLbl(RO),'- $'+pdfMil(_pm.diagAmt));
+  fila('IVU 11.5%','$'+pdfMil(ivu));
   doc.setDrawColor(17,17,17);doc.setLineWidth(0.5);doc.line(M,y-2,W-M,y-2);doc.setLineWidth(0.2);y+=4;
-  fila('Total','$'+totalFinal.toFixed(2),true);y+=8;
+  fila('Total','$'+pdfMil(totalFinal),true);y+=8;
   // Pago: claro debajo del total
   var pagado=RO.estado==='pagado';
   doc.setFont(undefined,'normal');doc.setFontSize(9);doc.setTextColor(68,68,68);
   if(RO.devuelta){   // (Codex 13-dic #6) una devuelta no dice PAGADO: dice cuánto se le devolvió y por dónde
-    doc.text('Devuelto al cliente: $'+(Number(RO.devuelta.monto)||0).toFixed(2)+' por '+(RO.devuelta.metodo||'—')+' ('+fechaCorta(RO.devuelta.ts)+')',M,y);
+    doc.text('Devuelto al cliente: $'+pdfMil(Number(RO.devuelta.monto)||0)+' por '+(RO.devuelta.metodo||'—')+' ('+fechaCorta(RO.devuelta.ts)+')',M,y);
     doc.setFont(undefined,'bold');doc.setTextColor(215,25,32);
     doc.text('ORDEN ANULADA',W-M,y,{align:'right'});y+=6;
   }else{
@@ -4184,7 +4246,7 @@ function exportPDF(){
   var _abo=RO.abonado||0;
   if(!pagado&&_abo>0){
     var _bal=Math.max(0,totalFinal-_abo);
-    doc.setTextColor(26,26,26);doc.text('Abonado: $'+_abo.toFixed(2)+'   ·   Balance pendiente: $'+_bal.toFixed(2),M,y);y+=6;
+    doc.setTextColor(26,26,26);doc.text('Abonado: $'+pdfMil(_abo)+'   ·   Balance pendiente: $'+pdfMil(_bal),M,y);y+=6;
   }
   doc.setFont(undefined,'normal');doc.setTextColor(26,26,26);y+=2;
   // Bandas de aviso: misma forma que el bloque de datos (fondo claro + borde de color a la izquierda)
@@ -4206,8 +4268,42 @@ function exportPDF(){
     if(RO.garantiaRO)_gl+=(_gl?'  ·  ':'')+'Orden original: '+RO.garantiaRO;
     banda('TRABAJO CUBIERTO POR GARANTÍA · SIN COSTO AL CLIENTE',_gl,226,244,232,20,110,60);
   }
+  // (1-ene, Boss 10014) Lo que se midio, las fotos y como queda el carro. Todo es opcional: sin datos, el recibo sale como antes.
+  if(rec.medidas.length){
+    var encMed=function(){
+      doc.setFont(undefined,'bold');doc.setFontSize(7.5);doc.setTextColor(102,102,102);
+      doc.text('MEDIDA',M,y);doc.text('ANTES',120,y,{align:'right'});doc.text('DESPUÉS',W-M,y,{align:'right'});
+      y+=2;doc.setDrawColor(17,17,17);doc.line(M,y,W-M,y);y+=5;
+    };
+    rec.medidas.forEach(function(m,k){
+      doc.setFont(undefined,'normal');doc.setFontSize(9.5);
+      var a=doc.splitTextToSize(m.n,70),b=doc.splitTextToSize(m.a,30),c=doc.splitTextToSize(m.d,60),n=Math.max(a.length,b.length,c.length),al=Math.min(n*4.4,60)+3;
+      if(!k){nuevaPag(al+14);y+=2;titulo('Lo que medimos');encMed();}else if(y+al>276){doc.addPage();y=18;encMed();}
+      for(var q=0;q<n;q++){
+        if(y>276){doc.addPage();y=18;encMed();}
+        doc.setFont(undefined,'normal');doc.setFontSize(9.5);doc.setTextColor(26,26,26);
+        if(a[q])doc.text(a[q],M,y);if(b[q])doc.text(b[q],120,y,{align:'right'});if(c[q])doc.text(c[q],W-M,y,{align:'right'});y+=4.4;
+      }
+      y-=1.5;doc.setDrawColor(226,226,226);doc.line(M,y,W-M,y);y+=5;
+    });
+    y+=1;
+  }
+  if(rec.fotos.length){
+    var fw=(W-2*M-6)/2,fh=50;
+    for(var fi=0;fi<rec.fotos.length;fi+=2){
+      nuevaPag(fh+(fi?8:15));if(!fi){y+=2;titulo('Fotos del trabajo');}
+      rec.fotos.slice(fi,fi+2).forEach(function(ft,k){
+        var x=M+k*(fw+6),e=Math.min(fw/ft.w,fh/ft.h),w=ft.w*e,h=ft.h*e;
+        doc.setFillColor(244,244,244);doc.rect(x,y-2,fw,fh,'F');try{doc.addImage(ft.src,ft.tipo,x+(fw-w)/2,y-2+(fh-h)/2,w,h);}catch(e){rec.faltan++;}
+        doc.setFont(undefined,'bold');doc.setFontSize(8);doc.setTextColor(68,68,68);doc.splitTextToSize(ft.t,fw).slice(0,2).forEach(function(l,n){doc.text(l,x,y+fh+2+n*3.6);});
+      });
+      y+=fh+(rec.fotos.slice(fi,fi+2).some(function(ft){doc.setFontSize(8);return doc.splitTextToSize(ft.t,fw).length>1;})?11.6:8);
+    }
+  }
+  y=pdfEstado(doc,rec,'Cómo queda tu carro',M,W,y,276);
   // Next service reminder
-  if(RO.nextDate)banda('PRÓXIMO MANTENIMIENTO: '+new Date(RO.nextDate).toLocaleDateString('es-PR',{day:'numeric',month:'long',year:'numeric'}),'',234,243,222,59,109,17);
+  if(rec.prox||(rec.porque&&!RO.nextDate))banda('PRÓXIMA REVISIÓN'+(rec.prox?': '+rec.prox:''),rec.porque,234,243,222,59,109,17);
+  if(RO.nextDate)banda('PRÓXIMO MANTENIMIENTO: '+new Date(RO.nextDate).toLocaleDateString('es-PR',{day:'numeric',month:'long',year:'numeric'}),rec.prox?'':rec.porque,234,243,222,59,109,17);
 
   // Notas (salen en el recibo — ej. "cliente trajo su alternador")
   if(RO.techNotes){
@@ -4238,7 +4334,7 @@ function exportPDF(){
   var _ap=RO.aprob,_apOk=false,_apL=[];
   if(_ap&&_ap.ts&&!isNaN(new Date(_ap.ts).getTime())&&!(RO.aprobRech&&RO.aprobRech.ts&&new Date(RO.aprobRech.ts)>new Date(_ap.ts))){
     var _apT=new Date(_ap.ts).toLocaleString('es-PR',{timeZone:'America/Puerto_Rico'});
-    var _n=function(v){v=Number(v);return isFinite(v)?'$'+v.toFixed(2):null;};
+    var _n=function(v){v=Number(v);return isFinite(v)?'$'+pdfMil(v):null;};
     if(_ap.remota){
       _apL.push('APROBADO POR EL CLIENTE DESDE EL LINK DE LA ORDEN'+(_ap.parcial?' (APROBACION PARCIAL)':''));
       _apL.push('Nombre que escribio el cliente: '+(_ap.nombre||'(sin nombre)')+'  ·  '+_apT+' (hora de Puerto Rico, registrada por el servidor)'+(_ap.ip?'  ·  IP '+_ap.ip:''));
@@ -4296,7 +4392,10 @@ function exportPDF(){
 
   // Output as blob and show share sheet
   var blob=doc.output('blob');
-  if(_pdfMudo){_pdfMudo(blob);return;}   // recibo para el historial del cliente
+  if(_pdfMudo){_pdfMudo(rec.faltan?null:blob);return;}   // con fotos sin bajar no se guarda a medias: se reintenta
+  if(rec.faltan)alert('OJO: '+rec.faltan+' foto(s) de este recibo no se pudieron leer y NO salieron en el PDF. Dale otra vez cuando haya señal.');
+     // recibo para el historial del cliente
+  if(rec.sobran)alert('OJO: el recibo lleva hasta 4 fotos. Quedaron fuera '+rec.sobran+'.');
   _pdfBlob=blob;
   _pdfUrl=URL.createObjectURL(blob);
   _pdfFilename='ShopFlow_'+RO.id+'.pdf';
@@ -5947,7 +6046,7 @@ function navFotoViewer(dir){
   var n=_fvOrden.fotos.length;_fvIdx=(_fvIdx+dir+n)%n;updFotoViewer();
 }
 function closeFotoViewer(){document.getElementById('foto-viewer').style.display='none';}
-function reExportPDF(roId){
+function reExportPDF(roId,yaEspero){
   var o=DB.ordenes.find(function(x){return x.id===roId;});
   if(!o){alert('Orden no encontrada.');return;}
   /* 🚨 ESTO COPIABA LOS CAMPOS A MANO, UNO POR UNO, Y SE LE OLVIDABAN (arreglado 29-jul).
@@ -5966,9 +6065,9 @@ function reExportPDF(roId){
     sv.n=sv.n||sv.nombre; sv.ep=(sv.ep!=null?sv.ep:sv.precio); sv.qty=sv.qty||1;
     sv.parts=sv.parts||[]; sv.laborHours=sv.laborHours||0; return sv;
   });
+  if(!yaEspero&&!_pdfMudo){var _pf=reciboFotosPend(copia);if(_pf.length)return hydratePhotos(_pf).then(function(){return reExportPDF(roId,true);});}
   RO=copia;
-  exportPDF();
-  RO=savedRO;
+  try{exportPDF();}finally{RO=savedRO;}
 }
 
 /* ============ VERIFICACIÓN DE VERDAD ============
@@ -7932,6 +8031,8 @@ function histHuella(o){var c=histCanon(o);return hash32(c)+'-'+hash32('2'+c.spli
 /* El recibo de una orden guardada, sin abrir la ventana de compartir. Devuelve el PDF en base64 o ''. */
 async function histPDF(o){
   if(typeof window.jspdf==='undefined')return '';
+  var _h0=histHuella(o);await hydratePhotos(reciboFotosPend(o));
+  var _oy=(DB.ordenes||[]).find(function(x){return x.id===o.id;});if(!_oy||histHuella(_oy)!==_h0)return '';   // la orden cambio mientras bajaban las fotos: se reintenta con la nueva
   var blob=null;_pdfMudo=function(b){blob=b;};
   try{reExportPDF(o.id);}finally{_pdfMudo=null;}
   if(!blob)return '';
